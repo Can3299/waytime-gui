@@ -127,7 +127,20 @@ pub fn load_from_db(
     period: ReportPeriod,
 ) -> Result<PeriodData, String> {
     let (start_ts, end_ts, label) = get_range_for_period(period);
-    let edges = bucket_edges(period, start_ts, end_ts);
+    let now_ts = Local::now().timestamp();
+
+    // Display-only extension for Today: tile buckets to the next local
+    // midnight so the chart always shows the full 24 hours, with the hours
+    // that have not happened yet rendered faded. Totals and `top_apps` below
+    // still query the CLI-identical `(start_ts, end_ts)` range; only the
+    // bucket tiling extends, and future buckets come back empty.
+    let display_end_ts = if period == ReportPeriod::Today {
+        let tomorrow = local_date(end_ts).succ_opt().expect("date overflow");
+        date_to_day_bounds(tomorrow).0
+    } else {
+        end_ts
+    };
+    let edges = bucket_edges(period, start_ts, display_end_ts);
 
     let bucket_summaries = db
         .get_bucketed_summary_range(&edges)
@@ -152,6 +165,7 @@ pub fn load_from_db(
                 label: bucket_label(period, bucket.start_ts),
                 range_label: bucket_range_label(period, bucket.start_ts, bucket.end_ts),
                 total_duration_sec: apps.iter().map(|app| app.duration_sec).sum(),
+                is_future: bucket.start_ts > now_ts,
                 apps,
             }
         })
@@ -378,6 +392,58 @@ mod tests {
             data.start_ts,
             data.end_ts,
         );
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn load_from_db_today_tiles_full_day_with_future_buckets() {
+        let (db, path) = temp_db();
+        let config = Config::default();
+
+        let before = Local::now().timestamp();
+        let data =
+            load_from_db(&db, &config, None, ReportPeriod::Today).expect("load should succeed");
+        let after = Local::now().timestamp();
+
+        // The query range stays CLI-identical (ends at "now")...
+        assert!(data.end_ts >= before && data.end_ts <= after);
+
+        // ...but the buckets tile the whole local day, ending at the next
+        // midnight (23/24/25 buckets across DST transitions).
+        let today = Local::now().date_naive();
+        let (midnight, _) = waytime::cli::date_to_day_bounds(today);
+        let next_midnight =
+            waytime::cli::date_to_day_bounds(today.succ_opt().expect("date overflow")).0;
+        assert_eq!(data.start_ts, midnight);
+        assert_tiles(
+            &data
+                .buckets
+                .iter()
+                .map(|b| (b.start_ts, b.end_ts))
+                .collect::<Vec<_>>(),
+            midnight,
+            next_midnight,
+        );
+
+        // Future flags agree with the wall clock (allowing a bucket that
+        // starts inside the [before, after] sampling window to be either),
+        // and future buckets are empty against an empty database.
+        for bucket in &data.buckets {
+            if bucket.start_ts <= before {
+                assert!(!bucket.is_future);
+            }
+            if bucket.start_ts > after {
+                assert!(bucket.is_future, "bucket at {} should be future", bucket.label);
+                assert!(bucket.apps.is_empty());
+                assert_eq!(bucket.total_duration_sec, 0);
+            }
+        }
+
+        // The default selection lands on the current (elapsed) bucket.
+        let selected = &data.buckets[data.last_elapsed_bucket_index()];
+        assert!(!selected.is_future);
+        assert!(selected.start_ts <= after && selected.end_ts > before);
 
         let _ = fs::remove_file(path);
     }

@@ -30,6 +30,10 @@ pub struct BucketData {
     pub range_label: String,
     pub apps: Vec<AppRow>,
     pub total_duration_sec: i64,
+    /// True for buckets that start after the snapshot was taken (Today's
+    /// remaining hours). Rendered faded and not selectable; the bucket
+    /// containing "now" is not future.
+    pub is_future: bool,
 }
 
 /// Everything rendered for one selected period. Built off the UI thread by
@@ -55,17 +59,14 @@ impl PeriodData {
         self.buckets.get(index)
     }
 
-    pub fn last_bucket_index(&self) -> usize {
-        self.buckets.len().saturating_sub(1)
-    }
-
-    pub fn has_other_apps(&self) -> bool {
-        self.buckets.iter().any(|bucket| {
-            bucket
-                .apps
-                .iter()
-                .any(|app| !self.top_apps.iter().any(|top| top == &app.app_id))
-        })
+    /// Index of the most recent bucket that has already started (the current
+    /// partial bucket for live periods). Used as the default selection so
+    /// future buckets are never auto-selected.
+    pub fn last_elapsed_bucket_index(&self) -> usize {
+        self.buckets
+            .iter()
+            .rposition(|bucket| !bucket.is_future)
+            .unwrap_or(0)
     }
 }
 

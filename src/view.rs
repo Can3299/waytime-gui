@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use gpui::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, ScrollStrategy,
-    Styled, Subscription, UniformListScrollHandle, Window, WindowAppearance, div, prelude::*, px,
+    Styled, Subscription, UniformListScrollHandle, Window, WindowAppearance, div, img,
+    prelude::*, px,
 };
 use waytime::cli::ReportPeriod;
 
@@ -129,9 +130,11 @@ impl WaytimeView {
                 match result {
                     Ok(data) => {
                         if !this.bucket_pinned {
-                            this.selected_bucket = data.last_bucket_index();
+                            this.selected_bucket = data.last_elapsed_bucket_index();
                         }
-                        this.selected_bucket = this.selected_bucket.min(data.last_bucket_index());
+                        this.selected_bucket = this
+                            .selected_bucket
+                            .min(data.last_elapsed_bucket_index());
                         this.data = Some(data);
                         this.load_state = LoadState::Ready;
                         this.warning_dismissed = false;
@@ -282,21 +285,22 @@ impl WaytimeView {
     }
 
     fn chart_card(&self, cx: &Context<Self>, theme: &Theme, data: &PeriodData) -> impl IntoElement {
-        let selected = self.selected_bucket.min(data.last_bucket_index());
+        let selected = self.selected_bucket.min(data.last_elapsed_bucket_index());
         let selected_label = data
             .bucket(selected)
             .map(|bucket| bucket.range_label.clone())
             .unwrap_or_default();
 
+        // Full-bleed: the chart section spans the window edge-to-edge (the
+        // internal padding keeps the title/labels inset and aligned with the
+        // header and list card). No rounding or frame — they'd be clipped
+        // by the window edges.
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .w(px(920.))
+            .w_full()
             .p_5()
-            .rounded_xl()
-            .border_1()
-            .border_color(theme.border)
             .bg(theme.surface)
             .child(
                 div()
@@ -346,7 +350,7 @@ impl WaytimeView {
                     data.total_duration_sec,
                 )
             } else {
-                let selected = self.selected_bucket.min(data.last_bucket_index());
+                let selected = self.selected_bucket.min(data.last_elapsed_bucket_index());
                 let bucket = data.bucket(selected).expect("bucket index clamped");
                 (
                     bucket.range_label.clone(),
@@ -522,6 +526,12 @@ impl Render for WaytimeView {
                     .pt_4()
                     .pb_4()
                     .child(
+                        img(crate::ICON_PATH)
+                            .flex_none()
+                            .w(px(28.))
+                            .h(px(28.)),
+                    )
+                    .child(
                         div()
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -546,14 +556,7 @@ impl Render for WaytimeView {
                     root = root.child(self.warning_strip(cx, &theme, warning));
                 }
                 root = root
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .px_5()
-                            .child(self.chart_card(cx, &theme, data)),
-                    )
+                    .child(self.chart_card(cx, &theme, data))
                     .child(self.list_card(cx, &theme, data));
             }
             None => {

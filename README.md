@@ -12,7 +12,8 @@ this app only ever reads its database.
 - **Usage chart (top-center):** stacked timeline for the selected period —
   hourly columns for Today/Yesterday, daily for Week/Month. The 10 most-used
   applications of the period appear in stable per-app colors; everything else
-  is aggregated as "Other".
+  is aggregated as "Other". The Today chart always shows all 24 hours, with
+  hours that have not happened yet faded out.
 - **App list (bottom):** applications used during the most recent interval on
   the chart (the current hour today, today for Week/Month), with duration,
   share, configured category, and daily-limit progress. Clicking any chart

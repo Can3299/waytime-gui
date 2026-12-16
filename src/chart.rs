@@ -80,6 +80,7 @@ pub fn render_chart(
 
     for (index, bucket) in data.buckets.iter().enumerate() {
         let is_selected = index == selected_bucket;
+        let is_future = bucket.is_future;
 
         let mut column = div()
             .id(("bucket", index))
@@ -91,16 +92,29 @@ pub fn render_chart(
             .gap(px(1.))
             .px(px(1.))
             .rounded_sm()
-            .cursor_pointer()
             .bg(if is_selected {
-                crate::theme::with_alpha(theme.accent, 0.18)
+                crate::theme::with_alpha(theme.accent, 0.12)
+            } else if is_future {
+                crate::theme::with_alpha(theme.surface_alt, 0.35)
             } else {
                 theme.surface
-            })
-            .hover(move |this| this.bg(theme.surface_alt));
+            });
+
+        // Future hours are display-only placeholders: no pointer affordance,
+        // no hover, no click (selecting one would show an empty interval).
+        if !is_future {
+            column = column
+                .cursor_pointer()
+                .hover(move |this| this.bg(theme.surface_alt));
+        }
 
         if bucket.total_duration_sec <= 0 {
-            column = column.child(div().w_full().h(px(3.)).rounded_sm().bg(theme.grid));
+            let stub_color = if is_future {
+                crate::theme::with_alpha(theme.grid, 0.35)
+            } else {
+                theme.grid
+            };
+            column = column.child(div().w_full().h(px(3.)).rounded_sm().bg(stub_color));
         } else {
             // Largest segment at the bottom: iterate smallest-first so the
             // biggest app sits on the baseline.
@@ -108,21 +122,28 @@ pub fn render_chart(
             segments.reverse();
             for segment in segments {
                 let height = (segment.duration_sec as f32 / max_total * PLOT_HEIGHT).max(2.0);
-                let color = match &segment.app_id {
+                let mut color = match &segment.app_id {
                     Some(app_id) => color_for(app_id, dark),
                     None => other_color(dark),
                 };
+                if is_future {
+                    // Defensive: future buckets should be empty, but fade
+                    // any stray data (e.g. clock skew) the same way.
+                    color = crate::theme::with_alpha(color, 0.35);
+                }
                 column = column.child(div().w_full().h(px(height)).rounded_sm().bg(color));
             }
         }
 
-        let click_handler = Arc::clone(&on_click);
-        column = column
-            .on_click(move |event, window, cx| click_handler(index, event, window, cx))
-            .on_mouse_move({
-                let hover_handler = Arc::clone(&on_hover);
-                move |event, window, cx| hover_handler(index, event, window, cx)
-            });
+        if !is_future {
+            let click_handler = Arc::clone(&on_click);
+            column = column
+                .on_click(move |event, window, cx| click_handler(index, event, window, cx))
+                .on_mouse_move({
+                    let hover_handler = Arc::clone(&on_hover);
+                    move |event, window, cx| hover_handler(index, event, window, cx)
+                });
+        }
 
         columns = columns.child(column);
 
@@ -134,6 +155,8 @@ pub fn render_chart(
                 .text_xs()
                 .text_color(if is_selected {
                     theme.text
+                } else if is_future {
+                    crate::theme::with_alpha(theme.text_muted, 0.55)
                 } else {
                     theme.text_muted
                 })
@@ -145,49 +168,9 @@ pub fn render_chart(
         );
     }
 
-    let mut legend = div().flex().flex_wrap().gap_3().mt_3();
-    for app_id in &data.top_apps {
-        legend = legend.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .size_2()
-                        .rounded_full()
-                        .flex_none()
-                        .bg(color_for(app_id, dark)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(app_id.clone()),
-                ),
-        );
-    }
-    if data.has_other_apps() {
-        legend = legend.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .size_2()
-                        .rounded_full()
-                        .flex_none()
-                        .bg(other_color(dark)),
-                )
-                .child(div().text_xs().text_color(theme.text_muted).child("Other")),
-        );
-    }
-
     div()
         .flex()
         .flex_col()
         .child(columns)
         .child(labels)
-        .child(legend)
 }

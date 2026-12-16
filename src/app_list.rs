@@ -1,7 +1,8 @@
 //! Bottom panel: virtualized (`uniform_list`) per-app usage rows.
 
 use gpui::{
-    AnyElement, IntoElement, ParentElement, Styled, UniformListScrollHandle, div, px, uniform_list,
+    AnyElement, IntoElement, ParentElement, Styled, UniformListScrollHandle, div, px, relative,
+    uniform_list,
 };
 
 use crate::app_color::color_for;
@@ -9,10 +10,12 @@ use crate::format::{format_compact_duration, format_duration, format_share};
 use crate::model::AppRow;
 use crate::theme::Theme;
 
-pub const COL_CATEGORY_W: f32 = 132.0;
-pub const COL_DURATION_W: f32 = 118.0;
-pub const COL_SHARE_W: f32 = 68.0;
-pub const COL_LIMIT_W: f32 = 196.0;
+// The five text columns share the row width: Application gets a wider
+// share (a percentage `flex_basis` head start on top of its equal `flex_1`
+// grow — GPUI's `flex_grow` has no ratio parameter), while Category,
+// Duration, Share, and Limit split the remainder equally. Limit carries
+// extra left padding so its text doesn't sit hard against the right-aligned
+// Share column.
 const ROW_HEIGHT: f32 = 42.0;
 
 fn limit_text(row: &AppRow) -> String {
@@ -39,6 +42,7 @@ fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl Int
 
     div()
         .flex()
+        .w_full()
         .items_center()
         .gap_3()
         .px_4()
@@ -55,6 +59,7 @@ fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl Int
         .child(
             div()
                 .flex_1()
+                .flex_basis(relative(0.08))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_sm()
@@ -62,8 +67,7 @@ fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl Int
         )
         .child(
             div()
-                .w(px(COL_CATEGORY_W))
-                .flex_none()
+                .flex_1()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_sm()
@@ -72,16 +76,18 @@ fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl Int
         )
         .child(
             div()
-                .w(px(COL_DURATION_W))
-                .flex_none()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .text_sm()
                 .text_right()
                 .child(format_duration(row.duration_sec)),
         )
         .child(
             div()
-                .w(px(COL_SHARE_W))
-                .flex_none()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
                 .text_sm()
                 .text_color(theme.text_muted)
                 .text_right()
@@ -89,26 +95,39 @@ fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl Int
         )
         .child(
             div()
-                .w(px(COL_LIMIT_W))
-                .flex_none()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .pl_3()
                 .text_sm()
                 .text_color(limit_color)
                 .child(limit_text(row)),
         )
 }
 
-/// Column headings matching [`row_element`] widths.
+/// Column headings matching [`row_element`]'s columns.
+///
+/// The layout mirrors `row_element` exactly — same container width, padding,
+/// gaps, dot spacer, `flex_1` columns with `overflow_hidden`/
+/// `whitespace_nowrap`, the wider Application basis, and Limit's extra left
+/// padding — so headings and rows share identical column boundaries at any
+/// window width.
 pub fn headings(theme: &Theme) -> impl IntoElement {
-    let heading = |text: &'static str, width: Option<f32>, right: bool| {
+    // `wide` = Application's percentage basis head start; `pad_left` =
+    // Limit's extra left padding (after the right-aligned Share column).
+    let heading = |text: &'static str, right: bool, wide: bool, pad_left: bool| {
         let mut el = div()
-            .flex_none()
+            .flex_1()
+            .overflow_hidden()
+            .whitespace_nowrap()
             .text_xs()
             .text_color(theme.text_muted)
             .child(text);
-        if let Some(width) = width {
-            el = el.w(px(width));
-        } else {
-            el = el.flex_1();
+        if wide {
+            el = el.flex_basis(relative(0.08));
+        }
+        if pad_left {
+            el = el.pl_3();
         }
         if right {
             el = el.text_right();
@@ -118,16 +137,17 @@ pub fn headings(theme: &Theme) -> impl IntoElement {
 
     div()
         .flex()
+        .w_full()
         .items_center()
         .gap_3()
         .px_4()
         .pb_2()
         .child(div().size_3().flex_none())
-        .child(heading("Application", None, false))
-        .child(heading("Category", Some(COL_CATEGORY_W), false))
-        .child(heading("Duration", Some(COL_DURATION_W), true))
-        .child(heading("Share", Some(COL_SHARE_W), true))
-        .child(heading("Limit", Some(COL_LIMIT_W), false))
+        .child(heading("Application", false, true, false))
+        .child(heading("Category", false, false, false))
+        .child(heading("Duration", true, false, false))
+        .child(heading("Share", true, false, false))
+        .child(heading("Limit", false, false, true))
 }
 
 pub fn render_list(
@@ -147,5 +167,6 @@ pub fn render_list(
     })
     .track_scroll(scroll_handle)
     .flex_1()
+    .w_full()
     .into_any_element()
 }
