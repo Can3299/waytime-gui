@@ -1,0 +1,384 @@
+//! Data adapter: the only module that talks to `waytime-cli` storage/config.
+//!
+//! Ranges come from `waytime::cli::get_range_for_period` (identical to the CLI),
+//! totals from `Database::get_summary_range`, buckets from
+//! `Database::get_bucketed_summary_range`. Category/limit enrichment reuses
+//! `Config`. This module is GPUI-free and unit-testable against a temp database.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Local, NaiveDate};
+
+use waytime::cli::{ReportPeriod, date_to_day_bounds, get_range_for_period};
+use waytime::config::Config;
+use waytime::db::{AppSummary, Database};
+
+use crate::model::{AppRow, BucketData, PeriodData};
+
+/// How many apps get their own chart color; the rest collapse into "Other".
+pub const TOP_APP_LIMIT: usize = 10;
+
+fn is_hourly(period: ReportPeriod) -> bool {
+    matches!(period, ReportPeriod::Today | ReportPeriod::Yesterday)
+}
+
+fn local_date(ts: i64) -> NaiveDate {
+    DateTime::from_timestamp(ts, 0)
+        .map(|dt| dt.with_timezone(&Local).date_naive())
+        .unwrap_or_else(|| Local::now().date_naive())
+}
+
+/// Boundary timestamps of the chart buckets tiling `[start_ts, end_ts]` exactly.
+///
+/// Hourly periods break at every local hour boundary; daily periods at every
+/// local midnight. Going through calendar dates (instead of fixed 3600/86400 s
+/// steps) keeps the tiling correct across DST transitions: a spring-forward
+/// hour simply does not appear, a repeated fall-back hour appears twice.
+pub fn bucket_edges(period: ReportPeriod, start_ts: i64, end_ts: i64) -> Vec<(i64, i64)> {
+    if end_ts <= start_ts {
+        return Vec::new();
+    }
+
+    let mut points: BTreeSet<i64> = BTreeSet::from([start_ts, end_ts]);
+    let first_date = local_date(start_ts);
+    let last_date = local_date(end_ts);
+
+    let mut date = first_date;
+    loop {
+        if is_hourly(period) {
+            for hour in 0..24u32 {
+                let naive = date.and_hms_opt(hour, 0, 0).expect("valid hour");
+                for candidate in [
+                    naive.and_local_timezone(Local).earliest(),
+                    naive.and_local_timezone(Local).latest(),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let ts = candidate.timestamp();
+                    if ts > start_ts && ts < end_ts {
+                        points.insert(ts);
+                    }
+                }
+            }
+        } else {
+            let (midnight, _) = date_to_day_bounds(date);
+            if midnight > start_ts && midnight < end_ts {
+                points.insert(midnight);
+            }
+        }
+        if date >= last_date {
+            break;
+        }
+        date = date.succ_opt().expect("date overflow");
+    }
+
+    let points: Vec<i64> = points.into_iter().collect();
+    points.windows(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+fn fmt_ts(ts: i64, format: &str) -> String {
+    DateTime::from_timestamp(ts, 0)
+        .map(|dt| dt.with_timezone(&Local).format(format).to_string())
+        .unwrap_or_default()
+}
+
+fn bucket_label(period: ReportPeriod, start_ts: i64) -> String {
+    if is_hourly(period) {
+        fmt_ts(start_ts, "%H:%M")
+    } else {
+        fmt_ts(start_ts, "%a %d %b")
+    }
+}
+
+fn bucket_range_label(period: ReportPeriod, start_ts: i64, end_ts: i64) -> String {
+    if is_hourly(period) {
+        format!(
+            "{}, {}–{}",
+            fmt_ts(start_ts, "%a %d %b"),
+            fmt_ts(start_ts, "%H:%M"),
+            fmt_ts(end_ts, "%H:%M")
+        )
+    } else {
+        format!(
+            "{}, {}–{}",
+            fmt_ts(start_ts, "%a"),
+            fmt_ts(start_ts, "%d %b"),
+            fmt_ts(end_ts, "%d %b")
+        )
+    }
+}
+
+fn enrich(summary: &AppSummary, config: &Config) -> AppRow {
+    AppRow {
+        app_id: summary.app_id.clone(),
+        duration_sec: summary.duration_sec,
+        category: config.get_category(&summary.app_id).map(str::to_string),
+        limit_sec: config.get_limit_seconds(&summary.app_id),
+    }
+}
+
+/// Load the snapshot for `period` from an already-open database/config.
+/// Split from [`load`] so tests can inject a temporary database.
+pub fn load_from_db(
+    db: &Database,
+    config: &Config,
+    config_warning: Option<String>,
+    period: ReportPeriod,
+) -> Result<PeriodData, String> {
+    let (start_ts, end_ts, label) = get_range_for_period(period);
+    let edges = bucket_edges(period, start_ts, end_ts);
+
+    let bucket_summaries = db
+        .get_bucketed_summary_range(&edges)
+        .map_err(|e| format!("Database query failed: {e}"))?;
+    let totals = db
+        .get_summary_range(start_ts, end_ts)
+        .map_err(|e| format!("Database query failed: {e}"))?;
+
+    let top_apps: Vec<String> = totals
+        .iter()
+        .take(TOP_APP_LIMIT)
+        .map(|app| app.app_id.clone())
+        .collect();
+
+    let buckets: Vec<BucketData> = bucket_summaries
+        .iter()
+        .map(|bucket| {
+            let apps: Vec<AppRow> = bucket.apps.iter().map(|app| enrich(app, config)).collect();
+            BucketData {
+                start_ts: bucket.start_ts,
+                end_ts: bucket.end_ts,
+                label: bucket_label(period, bucket.start_ts),
+                range_label: bucket_range_label(period, bucket.start_ts, bucket.end_ts),
+                total_duration_sec: apps.iter().map(|app| app.duration_sec).sum(),
+                apps,
+            }
+        })
+        .collect();
+
+    let totals: Vec<AppRow> = totals.iter().map(|app| enrich(app, config)).collect();
+    let total_duration_sec = totals.iter().map(|app| app.duration_sec).sum();
+
+    Ok(PeriodData {
+        period,
+        label: label.to_string(),
+        start_ts,
+        end_ts,
+        buckets,
+        totals,
+        total_duration_sec,
+        top_apps,
+        config_warning,
+    })
+}
+
+/// Load the snapshot for `period` from the user's real database/config.
+///
+/// A malformed `config.toml` is non-fatal (categories/limits are decoration):
+/// the chart still renders with a warning attached to the snapshot.
+pub fn load(period: ReportPeriod) -> Result<PeriodData, String> {
+    let db = Database::open().map_err(|e| format!("Could not open waytime database: {e}"))?;
+    let (config, warning) = match Config::load(None) {
+        Ok(config) => (config, None),
+        Err(e) => (
+            Config::default(),
+            Some(format!(
+                "Could not read config.toml ({e}); categories and limits are unavailable."
+            )),
+        ),
+    };
+    load_from_db(&db, &config, warning, period)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use waytime::cli::local_midnight_timestamp;
+
+    fn local_ts(year: i32, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> i64 {
+        Local
+            .with_ymd_and_hms(year, month, day, hour, min, sec)
+            .unwrap()
+            .timestamp()
+    }
+
+    fn assert_tiles(edges: &[(i64, i64)], start: i64, end: i64) {
+        assert!(!edges.is_empty());
+        assert_eq!(edges.first().unwrap().0, start);
+        assert_eq!(edges.last().unwrap().1, end);
+        for window in edges.windows(2) {
+            assert_eq!(window[0].1, window[1].0, "buckets must be contiguous");
+        }
+        for &(s, e) in edges {
+            assert!(e > s, "bucket must have positive width");
+        }
+    }
+
+    #[test]
+    fn hourly_edges_tile_a_full_day() {
+        let start = local_ts(2026, 1, 15, 0, 0, 0);
+        let end = local_ts(2026, 1, 16, 0, 0, 0);
+        let edges = bucket_edges(ReportPeriod::Today, start, end);
+        assert_tiles(&edges, start, end);
+        assert_eq!(edges.len(), 24);
+        assert!(edges.iter().all(|&(s, e)| e - s == 3600));
+    }
+
+    #[test]
+    fn hourly_edges_clip_partial_first_and_last_hours() {
+        let start = local_ts(2026, 1, 15, 0, 30, 0);
+        let end = local_ts(2026, 1, 15, 2, 15, 0);
+        let edges = bucket_edges(ReportPeriod::Today, start, end);
+        assert_tiles(&edges, start, end);
+        assert_eq!(
+            edges,
+            vec![
+                (start, local_ts(2026, 1, 15, 1, 0, 0)),
+                (
+                    local_ts(2026, 1, 15, 1, 0, 0),
+                    local_ts(2026, 1, 15, 2, 0, 0)
+                ),
+                (local_ts(2026, 1, 15, 2, 0, 0), end),
+            ]
+        );
+    }
+
+    #[test]
+    fn daily_edges_tile_a_week() {
+        let start = local_ts(2026, 1, 15, 0, 0, 0);
+        let end = local_ts(2026, 1, 22, 0, 0, 0);
+        let edges = bucket_edges(ReportPeriod::Week, start, end);
+        assert_tiles(&edges, start, end);
+        assert_eq!(edges.len(), 7);
+    }
+
+    #[test]
+    fn edges_tile_dst_transition_days() {
+        // US spring-forward 2026-03-08, fall-back 2026-11-01 (only some zones
+        // observe these; the tiling invariant must hold regardless).
+        for (y, m, d) in [(2026, 3, 8), (2026, 11, 1), (2026, 3, 29), (2026, 10, 25)] {
+            let start = local_ts(y, m, d, 0, 0, 0);
+            let end = start + 2 * 86400;
+            let edges = bucket_edges(ReportPeriod::Week, start, end);
+            assert_tiles(&edges, start, end);
+            let hourly = bucket_edges(ReportPeriod::Today, start, start + 86400);
+            assert_tiles(&hourly, start, start + 86400);
+        }
+    }
+
+    fn temp_db() -> (Database, std::path::PathBuf) {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("waytime_gui_test_{nonce}.db"));
+        let db = Database::open_at(&path).expect("open temp db");
+        (db, path)
+    }
+
+    #[test]
+    fn load_from_db_splits_interval_across_hour_buckets() {
+        let (db, path) = temp_db();
+        let config = Config::default();
+        let midnight = local_midnight_timestamp();
+        // Yesterday 14:00 boundary (local hour boundary even across DST shifts).
+        let boundary = midnight - 86400 + 14 * 3600;
+        db.insert_interval(
+            "firefox",
+            "Mozilla Firefox",
+            boundary - 1800,
+            boundary + 1800,
+        )
+        .unwrap();
+        db.insert_interval("code", "main.rs", boundary - 3600, boundary - 1800)
+            .unwrap();
+
+        let data =
+            load_from_db(&db, &config, None, ReportPeriod::Yesterday).expect("load should succeed");
+
+        let at_boundary = data
+            .buckets
+            .iter()
+            .find(|b| b.start_ts == boundary)
+            .expect("a bucket starts at the boundary");
+        let before = data
+            .buckets
+            .iter()
+            .find(|b| b.end_ts == boundary)
+            .expect("a bucket ends at the boundary");
+
+        let firefox_after = at_boundary
+            .apps
+            .iter()
+            .find(|a| a.app_id == "firefox")
+            .expect("firefox after boundary");
+        assert_eq!(firefox_after.duration_sec, 1800);
+
+        let firefox_before = before
+            .apps
+            .iter()
+            .find(|a| a.app_id == "firefox")
+            .expect("firefox before boundary");
+        assert_eq!(firefox_before.duration_sec, 1800);
+        assert!(before.apps.iter().any(|a| a.app_id == "code"));
+
+        assert_eq!(data.total_duration_sec, 3600 + 1800);
+        assert_eq!(data.top_apps.first().map(String::as_str), Some("firefox"));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn load_from_db_enriches_category_and_limit() {
+        let (db, path) = temp_db();
+        let mut config = Config::default();
+        config
+            .categories
+            .insert("Development".to_string(), vec!["code".to_string()]);
+        config.limits.insert("code".to_string(), "45m".to_string());
+
+        let midnight = local_midnight_timestamp();
+        let ten = midnight - 86400 + 10 * 3600;
+        db.insert_interval("code", "main.rs", ten, ten + 2700)
+            .unwrap();
+
+        let data =
+            load_from_db(&db, &config, None, ReportPeriod::Yesterday).expect("load should succeed");
+        let code = data
+            .totals
+            .iter()
+            .find(|a| a.app_id == "code")
+            .expect("code in totals");
+        assert_eq!(code.category.as_deref(), Some("Development"));
+        assert_eq!(code.limit_sec, Some(45 * 60));
+        assert!(code.limit_exceeded());
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn load_from_db_handles_empty_database() {
+        let (db, path) = temp_db();
+        let data = load_from_db(&db, &Config::default(), None, ReportPeriod::Month)
+            .expect("load should succeed");
+        assert!(data.totals.is_empty());
+        assert_eq!(data.total_duration_sec, 0);
+        assert!(!data.buckets.is_empty());
+        assert!(data.buckets.iter().all(|b| b.total_duration_sec == 0));
+        assert_tiles(
+            &data
+                .buckets
+                .iter()
+                .map(|b| (b.start_ts, b.end_ts))
+                .collect::<Vec<_>>(),
+            data.start_ts,
+            data.end_ts,
+        );
+
+        let _ = fs::remove_file(path);
+    }
+}

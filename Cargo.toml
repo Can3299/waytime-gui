@@ -1,0 +1,19 @@
+[package]
+name = "waytime-gui"
+version = "0.1.0"
+edition = "2024"
+description = "GPUI desktop interface for the waytime application-usage tracker"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+gpui = "0.2.2"
+# gpui 0.2.2's transitive `xattr 0.2.3` needs `libc::ENOATTR`, removed in
+# later libc 0.2.x. Pin the oldest version also satisfying mio's floor
+# (>=0.2.183, via waytime-cli's tokio) until gpui updates its xattr dep.
+libc = "=0.2.183"
+waytime = { path = "../waytime-cli" }
+chrono = "0.4.45"
+
+[profile.release]
+strip = true
