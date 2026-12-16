@@ -123,29 +123,28 @@ pub fn headings(theme: &Theme) -> impl IntoElement {
     // `wide` = Application's percentage basis head start; `wide_gap` =
     // Category's extra left padding (after Application); `pad_left` =
     // Limit's extra left padding (after the right-aligned Share column).
-    let heading =
-        |text: &'static str, right: bool, wide: bool, wide_gap: bool, pad_left: bool| {
-            let mut el = div()
-                .flex_1()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child(text);
-            if wide {
-                el = el.flex_basis(relative(0.14));
-            }
-            if wide_gap {
-                el = el.pl(px(6.));
-            }
-            if pad_left {
-                el = el.pl_3();
-            }
-            if right {
-                el = el.text_right();
-            }
-            el
-        };
+    let heading = |text: &'static str, right: bool, wide: bool, wide_gap: bool, pad_left: bool| {
+        let mut el = div()
+            .flex_1()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_xs()
+            .text_color(theme.text_muted)
+            .child(text);
+        if wide {
+            el = el.flex_basis(relative(0.14));
+        }
+        if wide_gap {
+            el = el.pl(px(6.));
+        }
+        if pad_left {
+            el = el.pl_3();
+        }
+        if right {
+            el = el.text_right();
+        }
+        el
+    };
 
     div()
         .flex()

@@ -168,9 +168,5 @@ pub fn render_chart(
         );
     }
 
-    div()
-        .flex()
-        .flex_col()
-        .child(columns)
-        .child(labels)
+    div().flex().flex_col().child(columns).child(labels)
 }

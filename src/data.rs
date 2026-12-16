@@ -6,6 +6,7 @@
 //! `Config`. This module is GPUI-free and unit-testable against a temp database.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, NaiveDate};
 
@@ -93,11 +94,7 @@ fn bucket_label(period: ReportPeriod, start_ts: i64) -> String {
 
 fn bucket_range_label(period: ReportPeriod, start_ts: i64, end_ts: i64) -> String {
     if is_hourly(period) {
-        format!(
-            "{}–{}",
-            fmt_ts(start_ts, "%H:%M"),
-            fmt_ts(end_ts, "%H:%M")
-        )
+        format!("{}–{}", fmt_ts(start_ts, "%H:%M"), fmt_ts(end_ts, "%H:%M"))
     } else {
         // Daily buckets tile midnight-to-midnight, so a time range would be
         // a meaningless "00:00–00:00"; the date alone identifies the bucket.
@@ -216,6 +213,32 @@ pub fn load(period: ReportPeriod) -> Result<PeriodData, String> {
         ),
     };
     load_from_db(&db, &config, warning, period)
+}
+
+/// Resolve the user's waytime config file for opening in an editor.
+///
+/// The path is owned by the sibling crate ([`Config::resolve_path`]). If the
+/// file does not exist yet, the sibling's [`Config::load`] creates it (plus
+/// its parent directory) with the default contents — the same thing the
+/// startup [`load`] already does — so the editor always has a file to open.
+/// An existing file is returned untouched, even if malformed, so it can be
+/// fixed in the editor.
+pub fn ensure_config_path() -> Result<PathBuf, String> {
+    let path = Config::resolve_path(None)
+        .map_err(|e| format!("Could not determine the waytime config path: {e}"))?;
+    ensure_config_at(&path)
+}
+
+fn ensure_config_at(path: &Path) -> Result<PathBuf, String> {
+    if !path.exists() {
+        Config::load(Some(path)).map_err(|e| {
+            format!(
+                "Could not create the waytime config file {}: {e}",
+                path.display()
+            )
+        })?;
+    }
+    Ok(path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -447,7 +470,11 @@ mod tests {
                 assert!(!bucket.is_future);
             }
             if bucket.start_ts > after {
-                assert!(bucket.is_future, "bucket at {} should be future", bucket.label);
+                assert!(
+                    bucket.is_future,
+                    "bucket at {} should be future",
+                    bucket.label
+                );
                 assert!(bucket.apps.is_empty());
                 assert_eq!(bucket.total_duration_sec, 0);
             }
@@ -459,5 +486,33 @@ mod tests {
         assert!(selected.start_ts <= after && selected.end_ts > before);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn ensure_config_at_creates_default_and_preserves_existing() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("waytime_gui_config_test_{nonce}"));
+        let path = dir.join("sub").join("config.toml");
+        assert!(!path.exists());
+
+        // Missing file (and parent dir) gets the sibling's default contents.
+        assert_eq!(ensure_config_at(&path).expect("create default"), path);
+        assert_eq!(
+            fs::read_to_string(&path).expect("read created config"),
+            waytime::config::DEFAULT_CONFIG_TOML
+        );
+
+        // An existing (even malformed) file is left untouched for the editor.
+        fs::write(&path, "this is = not valid toml").expect("overwrite config");
+        assert_eq!(ensure_config_at(&path).expect("keep existing"), path);
+        assert_eq!(
+            fs::read_to_string(&path).expect("reread config"),
+            "this is = not valid toml"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -4,13 +4,15 @@
 //! `render` only reads the last completed snapshot, so the chart and the list
 //! always show the same data and rendering never blocks on SQLite.
 
+use std::path::Path;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, ScrollStrategy,
-    Styled, Subscription, UniformListScrollHandle, Window, WindowAppearance, div, img,
-    prelude::*, px,
+    App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
+    Rgba, ScrollStrategy, Styled, Subscription, UniformListScrollHandle, Window, WindowAppearance,
+    div, img, prelude::*, px, svg,
 };
 use waytime::cli::ReportPeriod;
 
@@ -41,6 +43,50 @@ const LIST_MODE_OPTIONS: &[(ListMode, &str)] = &[
     (ListMode::Bucket, "Interval"),
     (ListMode::WholePeriod, "Whole period"),
 ];
+
+/// Tooltip body for the icon-only navbar buttons, which have no text label
+/// of their own. Colors are captured from the theme at render time.
+struct IconTooltip {
+    label: &'static str,
+    bg: Rgba,
+    border: Rgba,
+    text: Rgba,
+}
+
+impl Render for IconTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py(px(3.))
+            .rounded_md()
+            .border_1()
+            .border_color(self.border)
+            .bg(self.bg)
+            .text_color(self.text)
+            .text_sm()
+            .whitespace_nowrap()
+            .child(self.label)
+    }
+}
+
+/// Open `path` with the desktop's default application for it (the default
+/// text editor for a `.toml` file) via `xdg-open`. Passing the path directly
+/// avoids any URL encoding or portal `file://` handling. `xdg-open` exits
+/// once the handler is launched; a thread reaps it so neither the UI nor a
+/// zombie process is left waiting.
+fn open_in_default_editor(path: &Path) -> Result<(), String> {
+    let mut child = std::process::Command::new("xdg-open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not launch xdg-open for {}: {e}", path.display()))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
 
 pub struct WaytimeView {
     period: ReportPeriod,
@@ -132,9 +178,8 @@ impl WaytimeView {
                         if !this.bucket_pinned {
                             this.selected_bucket = data.last_elapsed_bucket_index();
                         }
-                        this.selected_bucket = this
-                            .selected_bucket
-                            .min(data.last_elapsed_bucket_index());
+                        this.selected_bucket =
+                            this.selected_bucket.min(data.last_elapsed_bucket_index());
                         this.data = Some(data);
                         this.load_state = LoadState::Ready;
                         this.warning_dismissed = false;
@@ -225,28 +270,100 @@ impl WaytimeView {
         })
     }
 
-    fn refresh_button(&self, cx: &Context<Self>, theme: &Theme) -> impl IntoElement {
-        let handler = Self::refresh_handler(cx);
+    /// Circular navbar button showing only a tinted monochrome icon. The
+    /// `svg()` element paints with its *own* text color (it does not inherit
+    /// the container's), so `icon_color` is set on both the button and the
+    /// icon itself.
+    fn navbar_icon_button(
+        id: &'static str,
+        icon_path: &'static str,
+        tooltip: &'static str,
+        theme: &Theme,
+        icon_color: Rgba,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let (border, surface, surface_alt, text) =
+            (theme.border, theme.surface, theme.surface_alt, theme.text);
         div()
-            .id("refresh")
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
             .flex_none()
-            .px_3()
-            .py(px(4.))
+            .w(px(32.))
+            .h(px(32.))
             .rounded_full()
             .cursor_pointer()
             .border_1()
-            .border_color(theme.border)
-            .bg(theme.surface)
-            .text_color(theme.text)
-            .text_sm()
-            .whitespace_nowrap()
-            .hover(move |this| this.bg(theme.surface_alt))
-            .on_click(move |event, window, cx| handler(0, event, window, cx))
-            .child(if self.load_state == LoadState::Loading {
-                "Updating…"
-            } else {
-                "↻ Refresh"
+            .border_color(border)
+            .bg(surface)
+            .text_color(icon_color)
+            .hover(move |this| this.bg(surface_alt))
+            .tooltip(move |_window, cx| {
+                cx.new(|_| IconTooltip {
+                    label: tooltip,
+                    bg: surface_alt,
+                    border,
+                    text,
+                })
+                .into()
             })
+            .on_click(on_click)
+            .child(
+                svg()
+                    .path(icon_path)
+                    .text_color(icon_color)
+                    .w(px(16.))
+                    .h(px(16.))
+                    .flex_none(),
+            )
+    }
+
+    fn refresh_button(&self, cx: &Context<Self>, theme: &Theme) -> impl IntoElement {
+        let handler = Self::refresh_handler(cx);
+        let (tooltip, icon_color) = if self.load_state == LoadState::Loading {
+            ("Refreshing…", theme.text_muted)
+        } else {
+            ("Refresh", theme.text)
+        };
+        Self::navbar_icon_button(
+            "refresh",
+            crate::REFRESH_ICON_PATH,
+            tooltip,
+            theme,
+            icon_color,
+            move |event, window, cx| handler(0, event, window, cx),
+        )
+    }
+
+    fn config_button(&self, cx: &Context<Self>, theme: &Theme) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        Self::navbar_icon_button(
+            "edit-config",
+            crate::EDIT_ICON_PATH,
+            "Edit config file",
+            theme,
+            theme.text,
+            move |_event, _window, cx| {
+                let _ = weak.update(cx, |this, cx| this.open_config(cx));
+            },
+        )
+    }
+
+    /// Open the waytime config file in the system's default editor. Path
+    /// resolution/creation and the editor launch run on the background
+    /// executor (see [`data::ensure_config_path`]). Failures have no UI
+    /// surface, so they go to stderr.
+    fn open_config(&self, cx: &mut Context<Self>) {
+        cx.background_executor()
+            .spawn(async move {
+                let opened = data::ensure_config_path()
+                    .and_then(|path| open_in_default_editor(&path));
+                if let Err(message) = opened {
+                    eprintln!("waytime-gui: {message}");
+                }
+            })
+            .detach();
     }
 
     fn warning_strip(&self, cx: &Context<Self>, theme: &Theme, warning: &str) -> impl IntoElement {
@@ -314,7 +431,7 @@ impl WaytimeView {
                             .text_sm()
                             .text_color(theme.text_muted)
                             .child(data.date_label.clone()),
-                    )
+                    ),
             )
             .child(render_chart(
                 data,
@@ -509,12 +626,7 @@ impl Render for WaytimeView {
                     .px_5()
                     .pt_2()
                     .pb_2()
-                    .child(
-                        img(crate::ICON_PATH)
-                            .flex_none()
-                            .w(px(20.))
-                            .h(px(20.)),
-                    )
+                    .child(img(crate::ICON_PATH).flex_none().w(px(20.)).h(px(20.)))
                     .child(
                         div()
                             .text_lg()
@@ -529,7 +641,14 @@ impl Render for WaytimeView {
                         "period",
                         Self::period_handler(cx),
                     ))
-                    .child(self.refresh_button(cx, &theme)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap_2()
+                            .child(self.refresh_button(cx, &theme))
+                            .child(self.config_button(cx, &theme)),
+                    ),
             );
 
         match &self.data {

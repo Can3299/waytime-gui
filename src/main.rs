@@ -19,23 +19,34 @@ use view::WaytimeView;
 
 const ICON_PATH: &str = "icons/waytime-gui.svg";
 const ICON_BYTES: &[u8] = include_bytes!("../assets/waytime-gui.svg");
+const REFRESH_ICON_PATH: &str = "icons/refresh.svg";
+const REFRESH_ICON_BYTES: &[u8] = include_bytes!("../assets/icons/refresh.svg");
+const EDIT_ICON_PATH: &str = "icons/edit.svg";
+const EDIT_ICON_BYTES: &[u8] = include_bytes!("../assets/icons/edit.svg");
 
-/// Serves the embedded project icon (`assets/waytime-gui.svg`) to `img()`
-/// elements. GPUI's `svg()` element would tint the icon to a single color,
-/// so the multicolored asset goes through the image cache instead.
+/// Serves the embedded assets to `img()`/`svg()` elements. The multicolored
+/// project icon (`assets/waytime-gui.svg`) goes through `img()` because
+/// GPUI's `svg()` element would tint it to a single color; the monochrome
+/// navbar icons under `assets/icons/` are meant to be tinted that way.
 struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         match path {
             ICON_PATH => Ok(Some(Cow::Borrowed(ICON_BYTES))),
+            REFRESH_ICON_PATH => Ok(Some(Cow::Borrowed(REFRESH_ICON_BYTES))),
+            EDIT_ICON_PATH => Ok(Some(Cow::Borrowed(EDIT_ICON_BYTES))),
             _ => Ok(None),
         }
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         let _ = path;
-        Ok(vec![SharedString::new_static(ICON_PATH)])
+        Ok(vec![
+            SharedString::new_static(ICON_PATH),
+            SharedString::new_static(REFRESH_ICON_PATH),
+            SharedString::new_static(EDIT_ICON_PATH),
+        ])
     }
 }
 
