@@ -231,7 +231,7 @@ impl WaytimeView {
             .id("refresh")
             .flex_none()
             .px_3()
-            .py(px(6.))
+            .py(px(4.))
             .rounded_full()
             .cursor_pointer()
             .border_1()
@@ -286,10 +286,6 @@ impl WaytimeView {
 
     fn chart_card(&self, cx: &Context<Self>, theme: &Theme, data: &PeriodData) -> impl IntoElement {
         let selected = self.selected_bucket.min(data.last_elapsed_bucket_index());
-        let selected_label = data
-            .bucket(selected)
-            .map(|bucket| bucket.range_label.clone())
-            .unwrap_or_default();
 
         // Full-bleed: the chart section spans the window edge-to-edge (the
         // internal padding keeps the title/labels inset and aligned with the
@@ -313,23 +309,12 @@ impl WaytimeView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(data.label.clone()),
                     )
-                    .child(div().flex_1())
                     .child(
                         div()
                             .text_sm()
                             .text_color(theme.text_muted)
-                            .child(selected_label),
+                            .child(data.date_label.clone()),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(format!(
-                                "Total {}",
-                                format_duration(data.total_duration_sec)
-                            )),
-                    ),
             )
             .child(render_chart(
                 data,
@@ -345,7 +330,7 @@ impl WaytimeView {
         let (header, rows, total) =
             if self.list_mode == ListMode::WholePeriod || data.buckets.is_empty() {
                 (
-                    format!("{} — whole period", data.label),
+                    data.label.clone(),
                     data.totals.clone(),
                     data.total_duration_sec,
                 )
@@ -363,9 +348,9 @@ impl WaytimeView {
             .flex()
             .flex_col()
             .flex_1()
-            .mx_5()
-            .mb_5()
-            .mt_4()
+            .mx_3()
+            .mb_3()
+            .mt_3()
             .rounded_xl()
             .border_1()
             .border_color(theme.border)
@@ -377,8 +362,7 @@ impl WaytimeView {
                     .items_center()
                     .gap_3()
                     .px_4()
-                    .pt_4()
-                    .pb_3()
+                    .py_2()
                     .child(
                         div()
                             .text_base()
@@ -523,17 +507,17 @@ impl Render for WaytimeView {
                     .items_center()
                     .gap_3()
                     .px_5()
-                    .pt_4()
-                    .pb_4()
+                    .pt_2()
+                    .pb_2()
                     .child(
                         img(crate::ICON_PATH)
                             .flex_none()
-                            .w(px(28.))
-                            .h(px(28.)),
+                            .w(px(20.))
+                            .h(px(20.)),
                     )
                     .child(
                         div()
-                            .text_xl()
+                            .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Waytime"),
                     )

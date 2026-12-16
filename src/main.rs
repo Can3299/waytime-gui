@@ -11,8 +11,8 @@ mod view;
 use std::borrow::Cow;
 
 use gpui::{
-    App, Application, AssetSource, Bounds, SharedString, WindowBounds, WindowOptions, prelude::*,
-    px, size,
+    App, Application, AssetSource, Bounds, SharedString, TitlebarOptions, WindowBounds,
+    WindowOptions, prelude::*, px, size,
 };
 
 use view::WaytimeView;
@@ -47,6 +47,10 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(720.0), px(540.0))),
                 app_id: Some("waytime-gui".to_string()),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Waytime".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
             |window, cx| {

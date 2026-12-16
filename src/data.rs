@@ -94,17 +94,29 @@ fn bucket_label(period: ReportPeriod, start_ts: i64) -> String {
 fn bucket_range_label(period: ReportPeriod, start_ts: i64, end_ts: i64) -> String {
     if is_hourly(period) {
         format!(
-            "{}, {}–{}",
-            fmt_ts(start_ts, "%a %d %b"),
+            "{}–{}",
             fmt_ts(start_ts, "%H:%M"),
             fmt_ts(end_ts, "%H:%M")
         )
     } else {
+        // Daily buckets tile midnight-to-midnight, so a time range would be
+        // a meaningless "00:00–00:00"; the date alone identifies the bucket.
+        fmt_ts(start_ts, "%a %d %b")
+    }
+}
+
+/// Full date(s) for the chart header next to the period label, e.g.
+/// "2026 Dec 15" for a single-day period or a start–end range otherwise.
+/// `end_ts` is only used for multi-day periods: for Yesterday it is the
+/// *next* day's midnight, so the start date alone is correct there.
+fn period_date_label(period: ReportPeriod, start_ts: i64, end_ts: i64) -> String {
+    if is_hourly(period) {
+        fmt_ts(start_ts, "%Y %b %d")
+    } else {
         format!(
-            "{}, {}–{}",
-            fmt_ts(start_ts, "%a"),
-            fmt_ts(start_ts, "%d %b"),
-            fmt_ts(end_ts, "%d %b")
+            "{} – {}",
+            fmt_ts(start_ts, "%Y %b %d"),
+            fmt_ts(end_ts, "%Y %b %d")
         )
     }
 }
@@ -177,6 +189,7 @@ pub fn load_from_db(
     Ok(PeriodData {
         period,
         label: label.to_string(),
+        date_label: period_date_label(period, start_ts, end_ts),
         start_ts,
         end_ts,
         buckets,

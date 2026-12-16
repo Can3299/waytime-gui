@@ -35,7 +35,7 @@ where
         let mut button = div()
             .id((id_prefix, index))
             .px_3()
-            .py(px(5.))
+            .py(px(3.))
             .rounded_full()
             .cursor_pointer()
             .text_sm()

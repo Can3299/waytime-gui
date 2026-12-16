@@ -26,7 +26,9 @@ pub struct BucketData {
     pub end_ts: i64,
     /// Short axis label, e.g. "14:00" or "Tue 03 Jun".
     pub label: String,
-    /// Human-readable header for the list panel, e.g. "Tue 3 Jun, 14:00–15:00".
+    /// Header for the list panel in Interval mode: just the bucket's time
+    /// range for hourly buckets, e.g. "14:00–15:00" (the date alone for
+    /// daily buckets, whose midnight-to-midnight times would be useless).
     pub range_label: String,
     pub apps: Vec<AppRow>,
     pub total_duration_sec: i64,
@@ -42,6 +44,9 @@ pub struct BucketData {
 pub struct PeriodData {
     pub period: ReportPeriod,
     pub label: String,
+    /// Full date(s) behind `label`, e.g. "2026 Dec 15" for Today/Yesterday
+    /// or "2026 Dec 10 – 2026 Dec 16" for Week/Month.
+    pub date_label: String,
     pub start_ts: i64,
     pub end_ts: i64,
     pub buckets: Vec<BucketData>,
