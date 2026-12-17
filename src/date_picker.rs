@@ -28,7 +28,7 @@ pub type DateHoverHandler =
     Arc<dyn Fn(NaiveDate, &MouseMoveEvent, &mut Window, &mut App) + 'static>;
 pub type SimpleHandler = Arc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 pub type KeyHandler = Arc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) + 'static>;
-pub type MouseDownOutHandler = Arc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
+pub type DismissHandler = Arc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 
 /// Longest selectable custom range, inclusive. Daily buckets mean one
 /// database query per day; past a year the chart stops being legible and

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, ClickEvent, IntoElement, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, ClickEvent, IntoElement, Window, div, prelude::*, px};
 
 use crate::theme::Theme;
 
@@ -14,6 +14,20 @@ pub fn segmented<T>(
     theme: &Theme,
     id_prefix: &'static str,
     on_select: SegmentedHandler<T>,
+) -> impl IntoElement
+where
+    T: Copy + PartialEq + 'static,
+{
+    segmented_with_trailing(options, current, theme, id_prefix, on_select, None)
+}
+
+pub fn segmented_with_trailing<T>(
+    options: &[(T, &'static str)],
+    current: Option<T>,
+    theme: &Theme,
+    id_prefix: &'static str,
+    on_select: SegmentedHandler<T>,
+    trailing: Option<AnyElement>,
 ) -> impl IntoElement
 where
     T: Copy + PartialEq + 'static,
@@ -59,6 +73,10 @@ where
         }
 
         container = container.child(button.child(label));
+    }
+
+    if let Some(trailing) = trailing {
+        container = container.child(trailing);
     }
 
     container

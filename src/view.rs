@@ -21,12 +21,12 @@ use crate::app_list;
 use crate::chart::{BucketClickHandler, BucketHoverHandler, render_chart};
 use crate::data;
 use crate::date_picker::{
-    DateClickHandler, DateHoverHandler, KeyHandler, MouseDownOutHandler, PickerAction,
-    SimpleHandler, first_of_month, render_calendar, resolve_click, step_month, within_range_cap,
+    DateClickHandler, DateHoverHandler, DismissHandler, KeyHandler, PickerAction, SimpleHandler,
+    first_of_month, render_calendar, resolve_click, step_month, within_range_cap,
 };
 use crate::format::format_duration;
 use crate::model::{LoadState, PeriodData, Selection};
-use crate::period_selector::{SegmentedHandler, segmented};
+use crate::period_selector::{SegmentedHandler, segmented, segmented_with_trailing};
 use crate::theme::Theme;
 
 const PERIOD_OPTIONS: &[(ReportPeriod, &str)] = &[
@@ -409,7 +409,7 @@ impl WaytimeView {
         })
     }
 
-    fn calendar_mouse_down_out_handler(cx: &Context<Self>) -> MouseDownOutHandler {
+    fn calendar_dismiss_handler(cx: &Context<Self>) -> DismissHandler {
         let weak = cx.weak_entity();
         Arc::new(move |_, _, cx| {
             let _ = weak.update(cx, |this, cx| {
@@ -558,11 +558,11 @@ impl WaytimeView {
         )
     }
 
-    /// Navbar calendar button plus its popover. The button/popup share a
-    /// `relative` wrapper so the popover can anchor under the button
-    /// (right-aligned, extending left into the window) and so a mouse
-    /// down anywhere outside the wrapper dismisses it. The popover is
-    /// `deferred` to paint over the chart/list beneath it.
+    /// Inline calendar trigger and popover for the period selector. The
+    /// trigger sits inside the segmented container right of "Month"; the
+    /// popover is anchored to a `relative` wrapper and `deferred` (with a
+    /// higher priority than the window-wide dismiss layer) so it paints
+    /// over the chart/list beneath it.
     fn calendar_button(&self, cx: &Context<Self>, theme: &Theme) -> impl IntoElement {
         let handler = Self::calendar_toggle_handler(cx);
         let is_custom = self.selection.custom_range().is_some();
@@ -570,49 +570,99 @@ impl WaytimeView {
         let icon_color = if self.calendar_open || is_custom {
             theme.accent
         } else {
-            theme.text
+            theme.text_muted
         };
-        let button = Self::navbar_icon_button(
-            "calendar",
-            crate::CALENDAR_ICON_PATH,
-            "Pick a date or range",
-            theme,
-            icon_color,
-            move |event, window, cx| handler(0, event, window, cx),
-        );
+        let (surface, surface_alt, border, text) =
+            (theme.surface, theme.surface_alt, theme.border, theme.text);
+        let mut button = div()
+            .id("calendar")
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_none()
+            .w(px(26.))
+            .h(px(26.))
+            .rounded_full()
+            .cursor_pointer()
+            .text_color(icon_color)
+            .hover(move |this| this.bg(surface))
+            .tooltip(move |_window, cx| {
+                cx.new(|_| IconTooltip {
+                    label: "Pick a date or range",
+                    bg: surface_alt,
+                    border,
+                    text,
+                })
+                .into()
+            })
+            .on_click(move |event, window, cx| handler(0, event, window, cx))
+            .child(
+                svg()
+                    .path(crate::CALENDAR_ICON_PATH)
+                    .text_color(icon_color)
+                    .w(px(15.))
+                    .h(px(15.))
+                    .flex_none(),
+            );
+        if self.calendar_open {
+            button = button.bg(surface_alt);
+        }
 
         let today = Local::now().date_naive();
         let popover = if self.calendar_open {
-            Some(deferred(render_calendar(
-                theme,
-                self.visible_month,
-                today,
-                self.pending_start,
-                self.picker_cursor,
-                self.selection.custom_range(),
-                &self.calendar_focus,
-                Self::date_click_handler(cx),
-                Self::date_hover_handler(cx),
-                Self::calendar_prev_month_handler(cx),
-                Self::calendar_next_month_handler(cx),
-                Self::calendar_today_handler(cx),
-                Self::calendar_key_handler(cx),
-            )))
+            Some(
+                deferred(render_calendar(
+                    theme,
+                    self.visible_month,
+                    today,
+                    self.pending_start,
+                    self.picker_cursor,
+                    self.selection.custom_range(),
+                    &self.calendar_focus,
+                    Self::date_click_handler(cx),
+                    Self::date_hover_handler(cx),
+                    Self::calendar_prev_month_handler(cx),
+                    Self::calendar_next_month_handler(cx),
+                    Self::calendar_today_handler(cx),
+                    Self::calendar_key_handler(cx),
+                ))
+                .with_priority(1),
+            )
         } else {
             None
         };
 
-        let dismiss = Self::calendar_mouse_down_out_handler(cx);
         let mut wrapper = div()
             .id("calendar-picker")
             .relative()
             .flex_none()
-            .child(button)
-            .on_mouse_down_out(move |event, window, cx| dismiss(event, window, cx));
+            .child(button);
         if let Some(popover) = popover {
             wrapper = wrapper.child(popover);
         }
         wrapper
+    }
+
+    /// Full-window transparent layer below the open calendar popover.
+    /// Clicks outside the popover land here and dismiss it; clicks inside
+    /// the popover (which has a higher deferred priority and occludes
+    /// this layer) reach the calendar controls instead.
+    fn calendar_dismiss_layer(&self, cx: &Context<Self>) -> impl IntoElement {
+        let dismiss = Self::calendar_dismiss_handler(cx);
+        deferred(
+            div()
+                .id("calendar-dismiss")
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .w_full()
+                .h_full()
+                .occlude()
+                .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
+                    dismiss(event, window, cx)
+                }),
+        )
+        .with_priority(0)
     }
 
     /// Open the waytime config file in the system's default editor. Path
@@ -904,7 +954,7 @@ impl Render for WaytimeView {
                             .child("Waytime"),
                     )
                     .child(div().flex_1())
-                    .child(segmented(
+                    .child(segmented_with_trailing(
                         PERIOD_OPTIONS,
                         match self.selection {
                             Selection::Preset(period) => Some(period),
@@ -913,8 +963,8 @@ impl Render for WaytimeView {
                         &theme,
                         "period",
                         Self::period_handler(cx),
+                        Some(self.calendar_button(cx, &theme).into_any_element()),
                     ))
-                    .child(self.calendar_button(cx, &theme))
                     .child(
                         div()
                             .flex()
@@ -924,6 +974,10 @@ impl Render for WaytimeView {
                             .child(self.config_button(cx, &theme)),
                     ),
             );
+
+        if self.calendar_open {
+            root = root.child(self.calendar_dismiss_layer(cx));
+        }
 
         match &self.data {
             Some(data) => {
