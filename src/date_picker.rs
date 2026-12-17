@@ -142,7 +142,6 @@ pub fn render_calendar(
     on_day_hover: DateHoverHandler,
     on_prev_month: SimpleHandler,
     on_next_month: SimpleHandler,
-    on_today: SimpleHandler,
     on_key_down: KeyHandler,
 ) -> impl IntoElement {
     let cells = calendar_cells(visible_month);
@@ -275,8 +274,6 @@ pub fn render_calendar(
         );
     }
 
-    let today_handler = on_today;
-
     div()
         .id("calendar-popover")
         .track_focus(focus_handle)
@@ -312,25 +309,6 @@ pub fn render_calendar(
         )
         .child(weekday_row)
         .child(grid)
-        .child(
-            div().flex().items_center().justify_end().child(
-                div()
-                    .id("calendar-today")
-                    .flex_none()
-                    .px_3()
-                    .py(px(2.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface_alt)
-                    .text_color(theme.text)
-                    .text_sm()
-                    .hover(move |this| this.bg(theme.surface))
-                    .on_click(move |event, window, cx| today_handler(event, window, cx))
-                    .child("Today"),
-            ),
-        )
 }
 
 #[cfg(test)]

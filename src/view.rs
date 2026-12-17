@@ -299,15 +299,6 @@ impl WaytimeView {
         cx.notify();
     }
 
-    fn calendar_go_today(&mut self, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
-        self.visible_month = first_of_month(today);
-        // The footer button is a navigation reset, not a selection.
-        self.pending_start = Some(today);
-        self.picker_cursor = Some(today);
-        cx.notify();
-    }
-
     /// Keyboard control for the open popover: Escape closes, arrows move
     /// the cursor day (clamped to today and to the range cap), Enter and
     /// Space pick the cursor day through the same path as a mouse click.
@@ -455,13 +446,6 @@ impl WaytimeView {
         let weak = cx.weak_entity();
         Arc::new(move |_, _, cx| {
             let _ = weak.update(cx, |this, cx| this.step_calendar_month(1, cx));
-        })
-    }
-
-    fn calendar_today_handler(cx: &Context<Self>) -> SimpleHandler {
-        let weak = cx.weak_entity();
-        Arc::new(move |_, _, cx| {
-            let _ = weak.update(cx, |this, cx| this.calendar_go_today(cx));
         })
     }
 
@@ -627,7 +611,6 @@ impl WaytimeView {
                     Self::date_hover_handler(cx),
                     Self::calendar_prev_month_handler(cx),
                     Self::calendar_next_month_handler(cx),
-                    Self::calendar_today_handler(cx),
                     Self::calendar_key_handler(cx),
                 ))
                 .with_priority(1),
