@@ -3,7 +3,7 @@ name = "waytime-gui"
 version = "0.1.0"
 edition = "2024"
 description = "GPUI desktop interface for the waytime application-usage tracker"
-license = "MIT"
+license = "Apache-2.0"
 readme = "README.md"
 
 [dependencies]

@@ -1,0 +1,166 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  WAYTIME_VERSION: "0.3.0"
+
+jobs:
+  release-tarball:
+    name: Build prebuilt binary archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          path: waytime-gui
+
+      - uses: actions/checkout@v4
+        with:
+          repository: nxoji/waytime
+          ref: v${{ env.WAYTIME_VERSION }}
+          path: waytime-cli
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        working-directory: waytime-gui
+        run: cargo build --release --locked
+
+      - name: Create release archive
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          ARCHIVE_DIR="waytime-gui-${TAG}-linux-x86_64"
+          cd waytime-gui
+          mkdir -p "$ARCHIVE_DIR"
+          cp target/release/waytime-gui "$ARCHIVE_DIR/"
+          cp assets/waytime-gui.desktop assets/waytime-gui.svg LICENSE README.md "$ARCHIVE_DIR/"
+          tar -czf "$GITHUB_WORKSPACE/${ARCHIVE_DIR}.tar.gz" "$ARCHIVE_DIR"
+
+      - name: Upload binary archive to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          gh release upload "$TAG" "waytime-gui-${TAG}-linux-x86_64.tar.gz" --clobber
+
+  debian:
+    name: Build Debian package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          path: waytime-gui
+
+      - uses: actions/checkout@v4
+        with:
+          repository: nxoji/waytime
+          ref: v${{ env.WAYTIME_VERSION }}
+          path: waytime-cli
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential debhelper dpkg-dev fakeroot pkg-config \
+            libfontconfig1-dev libfreetype-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Debian package
+        run: OUT_DIR="$GITHUB_WORKSPACE/dist" ./waytime-gui/packaging/build-deb.sh -d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debian-package
+          path: dist/*.deb
+          if-no-files-found: error
+
+  arch-source:
+    name: Build Arch source package
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git curl cargo pkgconf fontconfig freetype2 \
+            libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland
+          useradd -m builder
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Build Arch package
+        run: |
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch' && makepkg -f --noconfirm"
+          mkdir -p dist
+          cp packaging/arch/waytime-gui-*.pkg.tar.zst dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  arch-bin:
+    name: Build Arch binary package
+    needs: release-tarball
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git curl pkgconf fontconfig freetype2 \
+            libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland
+          useradd -m builder
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Build Arch binary package
+        run: |
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch-bin' && makepkg -f --noconfirm"
+          mkdir -p dist
+          cp packaging/arch-bin/waytime-gui-bin-*.pkg.tar.zst dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-bin-package
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    name: Upload packages to release
+    needs: [release-tarball, debian, arch-source, arch-bin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-package"
+          path: dist
+          merge-multiple: true
+
+      - name: Upload packages to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          gh release upload "$TAG" dist/* --clobber

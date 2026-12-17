@@ -1,0 +1,8 @@
+waytime-gui depends on the sibling crate at ../waytime-cli through a Cargo
+path dependency. For local Debian builds, run ../build-deb.sh from the
+repository, which stages waytime-gui and waytime-cli next to each other before
+invoking dpkg-buildpackage. The matching waytime version is 0.3.0.
+
+When building manually, keep a waytime-cli checkout (tag v0.3.0) in the
+directory next to the waytime-gui source tree and copy packaging/debian to
+debian/ at the source root.

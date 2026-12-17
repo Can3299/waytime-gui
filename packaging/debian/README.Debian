@@ -1,0 +1,4 @@
+waytime is not available in the Debian archive. The waytime daemon and its
+database must be installed separately from https://github.com/nxoji/waytime.
+waytime-gui reads ~/.local/share/waytime/data.db and
+~/.config/waytime/config.toml; it does not start or configure the daemon.

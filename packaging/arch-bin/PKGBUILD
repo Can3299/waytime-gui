@@ -1,0 +1,28 @@
+# Maintainer: Can3299
+pkgname=waytime-gui-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="GPUI desktop interface for the waytime application-usage tracker (prebuilt binary)"
+arch=('x86_64')
+url="https://github.com/Can3299/waytime-gui"
+license=('Apache-2.0')
+provides=('waytime-gui')
+conflicts=('waytime-gui')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('xdg-utils: open config.toml in the default editor')
+options=('!strip')
+source=("$url/releases/download/v$pkgver/waytime-gui-v$pkgver-linux-x86_64.tar.gz"
+        "waytime-gui.desktop::$url/raw/v$pkgver/assets/waytime-gui.desktop"
+        "waytime-gui.svg::$url/raw/v$pkgver/assets/waytime-gui.svg"
+        "LICENSE::$url/raw/v$pkgver/LICENSE")
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP'
+            'SKIP')
+
+package() {
+  install -Dm755 "$srcdir/waytime-gui-v$pkgver-linux-x86_64/waytime-gui" "$pkgdir/usr/bin/waytime-gui"
+  install -Dm644 "$srcdir/waytime-gui.desktop" "$pkgdir/usr/share/applications/waytime-gui.desktop"
+  install -Dm644 "$srcdir/waytime-gui.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/waytime-gui.svg"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

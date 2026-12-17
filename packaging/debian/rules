@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE = 1
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --locked
+
+override_dh_auto_test:
+	cargo test --release --locked
+
+override_dh_auto_install:
+	install -Dm755 target/release/waytime-gui debian/tmp/usr/bin/waytime-gui
+	install -Dm644 assets/waytime-gui.desktop debian/tmp/usr/share/applications/waytime-gui.desktop
+	install -Dm644 assets/waytime-gui.svg debian/tmp/usr/share/icons/hicolor/scalable/apps/waytime-gui.svg

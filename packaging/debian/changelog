@@ -1,0 +1,5 @@
+waytime-gui (0.1.0-1) unstable; urgency=medium
+
+  * Initial Debian packaging.
+
+ -- Can3299 <Can3299@users.noreply.github.com>  Thu, 17 Dec 2026 00:00:00 +0000

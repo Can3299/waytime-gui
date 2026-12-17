@@ -1,0 +1,43 @@
+# Maintainer: Can3299
+pkgname=waytime-gui
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="GPUI desktop interface for the waytime application-usage tracker"
+arch=('x86_64')
+url="https://github.com/Can3299/waytime-gui"
+license=('Apache-2.0')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+makedepends=('cargo' 'pkgconf')
+optdepends=('xdg-utils: open config.toml in the default editor')
+_waytime_ver=0.3.0
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "waytime-$_waytime_ver.tar.gz::https://github.com/nxoji/waytime/archive/refs/tags/v$_waytime_ver.tar.gz")
+sha256sums=('SKIP'
+            'SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  # Cargo.toml depends on waytime via the relative path ../waytime-cli.
+  ln -sfn "$srcdir/waytime-$_waytime_ver" ../waytime-cli
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  unset CFLAGS CXXFLAGS LDFLAGS RUSTFLAGS
+  cargo build --release --frozen
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  unset CFLAGS CXXFLAGS LDFLAGS RUSTFLAGS
+  cargo test --frozen
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 "target/release/waytime-gui" "$pkgdir/usr/bin/waytime-gui"
+  install -Dm644 "assets/waytime-gui.desktop" "$pkgdir/usr/share/applications/waytime-gui.desktop"
+  install -Dm644 "assets/waytime-gui.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/waytime-gui.svg"
+  install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

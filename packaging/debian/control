@@ -1,0 +1,30 @@
+Source: waytime-gui
+Section: utils
+Priority: optional
+Maintainer: Can3299 <Can3299@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               cargo,
+               rustc (>= 1.85),
+               pkg-config,
+               libfontconfig1-dev,
+               libfreetype-dev,
+               libxcb1-dev,
+               libxkbcommon-dev,
+               libxkbcommon-x11-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/Can3299/waytime-gui
+Rules-Requires-Root: no
+
+Package: waytime-gui
+Architecture: any
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         libwayland-client0,
+         libvulkan1,
+         libfontconfig1,
+         libfreetype6
+Recommends: xdg-utils
+Description: GPUI desktop interface for the waytime application-usage tracker
+ Waytime GUI is a read-only desktop interface for the waytime
+ application-usage tracker. It displays usage charts and application lists
+ from the SQLite database maintained by the waytime daemon.
