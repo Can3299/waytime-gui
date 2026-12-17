@@ -127,28 +127,6 @@ fn effective_range(
     committed_custom
 }
 
-fn format_day(date: NaiveDate) -> String {
-    date.format("%a %d %b").to_string()
-}
-
-fn hint_text(pending: Option<NaiveDate>, cursor: Option<NaiveDate>) -> String {
-    match pending {
-        None => "Double-click one day, or click two dates for a range.".to_string(),
-        Some(start) => match cursor {
-            Some(cursor_date) if cursor_date != start && within_range_cap(start, cursor_date) => {
-                let (lo, hi) = normalized(start, cursor_date);
-                format!(
-                    "{} – {} · {} days — click to confirm",
-                    format_day(lo),
-                    format_day(hi),
-                    inclusive_days(lo, hi)
-                )
-            }
-            _ => format!("{} selected — click an end date", format_day(start)),
-        },
-    }
-}
-
 const WEEKDAY_LABELS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 #[allow(clippy::too_many_arguments)]
@@ -171,6 +149,7 @@ pub fn render_calendar(
     let range = effective_range(pending, cursor, committed_custom);
     let can_go_next = visible_month < first_of_month(today);
     let accent = theme.accent;
+    let surface = theme.surface;
     let surface_alt = theme.surface_alt;
 
     let mut grid = div().flex().flex_col().gap_1();
@@ -184,6 +163,10 @@ pub fn render_calendar(
             let in_range = range.is_some_and(|(lo, hi)| lo < date && date < hi);
             let is_today = date == today;
             let is_cursor = cursor == Some(date);
+            // Hovering the pending start day previews a single-day selection
+            // (clicking it again commits that day); give it a distinct ring
+            // instead of a pale range fill so the second click is clear.
+            let is_single_day_target = pending == Some(date) && is_cursor;
 
             let mut cell = div()
                 .id(("calendar-day", cell_index))
@@ -200,8 +183,16 @@ pub fn render_calendar(
                     .bg(accent)
                     .text_color(theme.accent_text)
                     .font_weight(FontWeight::SEMIBOLD);
+                if is_single_day_target {
+                    cell = cell.border_2().border_color(surface);
+                }
             } else if in_range {
-                cell = cell.bg(with_alpha(accent, 0.16)).text_color(theme.text);
+                cell = cell
+                    .bg(with_alpha(accent, 0.22))
+                    .text_color(theme.text);
+                if is_today {
+                    cell = cell.border_1().border_color(accent);
+                }
             } else if is_disabled {
                 cell = cell.text_color(with_alpha(theme.text_muted, 0.45));
             } else if is_today {
@@ -227,10 +218,8 @@ pub fn render_calendar(
             if !is_disabled {
                 let click_handler = Arc::clone(&on_day_click);
                 let hover_handler = Arc::clone(&on_day_hover);
-                let hover_bg = surface_alt;
                 cell = cell
                     .cursor_pointer()
-                    .hover(move |this| this.bg(hover_bg))
                     .on_click(move |event, window, cx| {
                         click_handler(date, event.click_count(), event, window, cx)
                     })
@@ -287,7 +276,6 @@ pub fn render_calendar(
     }
 
     let today_handler = on_today;
-    let hint = hint_text(pending, cursor);
 
     div()
         .id("calendar-popover")
@@ -325,34 +313,23 @@ pub fn render_calendar(
         .child(weekday_row)
         .child(grid)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(hint),
-                )
-                .child(
-                    div()
-                        .id("calendar-today")
-                        .flex_none()
-                        .px_3()
-                        .py(px(2.))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.surface_alt)
-                        .text_color(theme.text)
-                        .text_sm()
-                        .hover(move |this| this.bg(theme.surface))
-                        .on_click(move |event, window, cx| today_handler(event, window, cx))
-                        .child("Today"),
-                ),
+            div().flex().items_center().justify_end().child(
+                div()
+                    .id("calendar-today")
+                    .flex_none()
+                    .px_3()
+                    .py(px(2.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface_alt)
+                    .text_color(theme.text)
+                    .text_sm()
+                    .hover(move |this| this.bg(theme.surface))
+                    .on_click(move |event, window, cx| today_handler(event, window, cx))
+                    .child("Today"),
+            ),
         )
 }
 

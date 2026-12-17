@@ -263,7 +263,11 @@ impl WaytimeView {
         match resolve_click(self.pending_start, date, click_count) {
             PickerAction::BeginPending(start) => {
                 self.pending_start = Some(start);
-                self.picker_cursor = Some(start);
+                // Clear the cursor after anchoring the start so the day shows
+                // as a committed anchor; hovering it again previews the
+                // single-day (click-again) target, and moving to another day
+                // previews the range.
+                self.picker_cursor = None;
                 cx.notify();
             }
             PickerAction::CommitSingle(day) => self.commit_custom(day, day, cx),
