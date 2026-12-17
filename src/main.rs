@@ -2,6 +2,7 @@ mod app_color;
 mod app_list;
 mod chart;
 mod data;
+mod date_picker;
 mod format;
 mod model;
 mod period_selector;
@@ -23,6 +24,8 @@ const REFRESH_ICON_PATH: &str = "icons/refresh.svg";
 const REFRESH_ICON_BYTES: &[u8] = include_bytes!("../assets/icons/refresh.svg");
 const EDIT_ICON_PATH: &str = "icons/edit.svg";
 const EDIT_ICON_BYTES: &[u8] = include_bytes!("../assets/icons/edit.svg");
+const CALENDAR_ICON_PATH: &str = "icons/calendar.svg";
+const CALENDAR_ICON_BYTES: &[u8] = include_bytes!("../assets/icons/calendar.svg");
 
 /// Serves the embedded assets to `img()`/`svg()` elements. The multicolored
 /// project icon (`assets/waytime-gui.svg`) goes through `img()` because
@@ -36,6 +39,7 @@ impl AssetSource for Assets {
             ICON_PATH => Ok(Some(Cow::Borrowed(ICON_BYTES))),
             REFRESH_ICON_PATH => Ok(Some(Cow::Borrowed(REFRESH_ICON_BYTES))),
             EDIT_ICON_PATH => Ok(Some(Cow::Borrowed(EDIT_ICON_BYTES))),
+            CALENDAR_ICON_PATH => Ok(Some(Cow::Borrowed(CALENDAR_ICON_BYTES))),
             _ => Ok(None),
         }
     }
@@ -46,6 +50,7 @@ impl AssetSource for Assets {
             SharedString::new_static(ICON_PATH),
             SharedString::new_static(REFRESH_ICON_PATH),
             SharedString::new_static(EDIT_ICON_PATH),
+            SharedString::new_static(CALENDAR_ICON_PATH),
         ])
     }
 }

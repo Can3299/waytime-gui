@@ -10,7 +10,7 @@ pub type SegmentedHandler<T> = Arc<dyn Fn(T, &ClickEvent, &mut Window, &mut App)
 
 pub fn segmented<T>(
     options: &[(T, &'static str)],
-    current: T,
+    current: Option<T>,
     theme: &Theme,
     id_prefix: &'static str,
     on_select: SegmentedHandler<T>,
@@ -30,7 +30,7 @@ where
         .bg(theme.surface_alt);
 
     for (index, &(value, label)) in options.iter().enumerate() {
-        let is_selected = value == current;
+        let is_selected = Some(value) == current;
         let handler = Arc::clone(&on_select);
         let mut button = div()
             .id((id_prefix, index))

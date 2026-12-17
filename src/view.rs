@@ -9,18 +9,23 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{Local, NaiveDate};
 use gpui::{
-    App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    Rgba, ScrollStrategy, Styled, Subscription, UniformListScrollHandle, Window, WindowAppearance,
-    div, img, prelude::*, px, svg,
+    App, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, Rgba, ScrollStrategy, Styled, Subscription,
+    UniformListScrollHandle, Window, WindowAppearance, deferred, div, img, prelude::*, px, svg,
 };
 use waytime::cli::ReportPeriod;
 
 use crate::app_list;
 use crate::chart::{BucketClickHandler, BucketHoverHandler, render_chart};
 use crate::data;
+use crate::date_picker::{
+    DateClickHandler, DateHoverHandler, KeyHandler, MouseDownOutHandler, PickerAction,
+    SimpleHandler, first_of_month, render_calendar, resolve_click, step_month, within_range_cap,
+};
 use crate::format::format_duration;
-use crate::model::{LoadState, PeriodData};
+use crate::model::{LoadState, PeriodData, Selection};
 use crate::period_selector::{SegmentedHandler, segmented};
 use crate::theme::Theme;
 
@@ -89,7 +94,7 @@ fn open_in_default_editor(path: &Path) -> Result<(), String> {
 }
 
 pub struct WaytimeView {
-    period: ReportPeriod,
+    selection: Selection,
     data: Option<PeriodData>,
     load_state: LoadState,
     selected_bucket: usize,
@@ -100,6 +105,14 @@ pub struct WaytimeView {
     warning_dismissed: bool,
     request_id: u64,
     scroll_handle: UniformListScrollHandle,
+    // Calendar popover state. `pending_start` is the first click of a
+    // range still being picked; `picker_cursor` is the hovered/keyboard
+    // day driving the range preview.
+    calendar_open: bool,
+    visible_month: NaiveDate,
+    pending_start: Option<NaiveDate>,
+    picker_cursor: Option<NaiveDate>,
+    calendar_focus: FocusHandle,
     _appearance_subscription: Subscription,
 }
 
@@ -112,7 +125,7 @@ impl WaytimeView {
         });
 
         let view = Self {
-            period: ReportPeriod::Today,
+            selection: Selection::Preset(ReportPeriod::Today),
             data: None,
             load_state: LoadState::Loading,
             selected_bucket: 0,
@@ -123,6 +136,11 @@ impl WaytimeView {
             warning_dismissed: false,
             request_id: 0,
             scroll_handle: UniformListScrollHandle::new(),
+            calendar_open: false,
+            visible_month: first_of_month(Local::now().date_naive()),
+            pending_start: None,
+            picker_cursor: None,
+            calendar_focus: cx.focus_handle(),
             _appearance_subscription: appearance_subscription,
         };
         view.start_poll(cx);
@@ -144,7 +162,9 @@ impl WaytimeView {
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
-                        if this.period != ReportPeriod::Yesterday {
+                        // Only selections that include today can change
+                        // under us; static past selections never re-poll.
+                        if this.selection.includes_today(Local::now().date_naive()) {
                             this.begin_load(cx);
                         }
                     })
@@ -160,13 +180,13 @@ impl WaytimeView {
     fn begin_load(&mut self, cx: &mut Context<Self>) {
         self.request_id += 1;
         let request_id = self.request_id;
-        let period = self.period;
+        let selection = self.selection;
         self.load_state = LoadState::Loading;
 
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { data::load(period) })
+                .spawn(async move { data::load(selection) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // A newer load superseded this one; drop the stale result.
@@ -195,13 +215,135 @@ impl WaytimeView {
     }
 
     fn select_period(&mut self, period: ReportPeriod, cx: &mut Context<Self>) {
-        if self.period != period {
-            self.period = period;
+        self.close_calendar();
+        let selection = Selection::Preset(period);
+        if self.selection != selection {
+            self.selection = selection;
             self.bucket_pinned = false;
             self.list_mode = ListMode::Bucket;
             self.hovered_bucket = None;
             self.begin_load(cx);
         }
+        cx.notify();
+    }
+
+    /// Close the calendar popover, discarding any half-picked range.
+    /// The committed selection is untouched.
+    fn close_calendar(&mut self) {
+        self.calendar_open = false;
+        self.pending_start = None;
+        self.picker_cursor = None;
+    }
+
+    fn toggle_calendar(&mut self, cx: &mut Context<Self>) {
+        if self.calendar_open {
+            self.close_calendar();
+        } else {
+            self.calendar_open = true;
+            self.pending_start = None;
+            self.picker_cursor = None;
+            // Open on the month the current selection starts in, so a
+            // custom range reopens where the user left it.
+            let anchor = match self.selection {
+                Selection::Custom { start, .. } => start,
+                Selection::Preset(_) => Local::now().date_naive(),
+            };
+            self.visible_month = first_of_month(anchor);
+        }
+        cx.notify();
+    }
+
+    /// Apply a day click from the calendar (mouse click_count, or the
+    /// keyboard equivalent fed through the same path).
+    fn on_date_picked(&mut self, date: NaiveDate, click_count: usize, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        if date > today {
+            return;
+        }
+        match resolve_click(self.pending_start, date, click_count) {
+            PickerAction::BeginPending(start) => {
+                self.pending_start = Some(start);
+                self.picker_cursor = Some(start);
+                cx.notify();
+            }
+            PickerAction::CommitSingle(day) => self.commit_custom(day, day, cx),
+            PickerAction::CommitRange(start, end) => self.commit_custom(start, end, cx),
+        }
+    }
+
+    fn commit_custom(&mut self, start: NaiveDate, end: NaiveDate, cx: &mut Context<Self>) {
+        let selection = Selection::custom(start, end);
+        self.close_calendar();
+        if self.selection != selection {
+            self.selection = selection;
+            self.bucket_pinned = false;
+            self.list_mode = ListMode::Bucket;
+            self.hovered_bucket = None;
+            self.begin_load(cx);
+        }
+        cx.notify();
+    }
+
+    fn step_calendar_month(&mut self, months: i32, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        let next = step_month(self.visible_month, months);
+        // Never navigate into a month with no selectable dates.
+        if next <= first_of_month(today) {
+            self.visible_month = next;
+            self.picker_cursor = None;
+        }
+        cx.notify();
+    }
+
+    fn calendar_go_today(&mut self, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        self.visible_month = first_of_month(today);
+        // The footer button is a navigation reset, not a selection.
+        self.pending_start = Some(today);
+        self.picker_cursor = Some(today);
+        cx.notify();
+    }
+
+    /// Keyboard control for the open popover: Escape closes, arrows move
+    /// the cursor day (clamped to today and to the range cap), Enter and
+    /// Space pick the cursor day through the same path as a mouse click.
+    fn on_calendar_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                self.close_calendar();
+                cx.notify();
+            }
+            "left" | "arrowleft" | "arrow-left" => self.move_cursor(-1, today, cx),
+            "right" | "arrowright" | "arrow-right" => self.move_cursor(1, today, cx),
+            "up" | "arrowup" | "arrow-up" => self.move_cursor(-7, today, cx),
+            "down" | "arrowdown" | "arrow-down" => self.move_cursor(7, today, cx),
+            "enter" | "space" => {
+                if let Some(date) = self.picker_cursor.or(self.pending_start) {
+                    self.on_date_picked(date, 1, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn move_cursor(&mut self, delta_days: i64, today: NaiveDate, cx: &mut Context<Self>) {
+        let base = self.picker_cursor.or(self.pending_start).unwrap_or(today);
+        let Some(candidate) = base.checked_add_signed(chrono::Duration::days(delta_days)) else {
+            return;
+        };
+        if candidate > today {
+            return;
+        }
+        if self
+            .pending_start
+            .is_some_and(|start| !within_range_cap(start, candidate))
+        {
+            return;
+        }
+        self.picker_cursor = Some(candidate);
+        // Follow the cursor across month boundaries.
+        self.visible_month = first_of_month(candidate);
         cx.notify();
     }
 
@@ -257,6 +399,72 @@ impl WaytimeView {
                     cx.notify();
                 }
             });
+        })
+    }
+
+    fn calendar_toggle_handler(cx: &Context<Self>) -> BucketClickHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |_, _, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.toggle_calendar(cx));
+        })
+    }
+
+    fn calendar_mouse_down_out_handler(cx: &Context<Self>) -> MouseDownOutHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |_, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                if this.calendar_open {
+                    this.close_calendar();
+                    cx.notify();
+                }
+            });
+        })
+    }
+
+    fn date_click_handler(cx: &Context<Self>) -> DateClickHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |date, click_count, _, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.on_date_picked(date, click_count, cx));
+        })
+    }
+
+    fn date_hover_handler(cx: &Context<Self>) -> DateHoverHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |date, _, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                if this.picker_cursor != Some(date) {
+                    this.picker_cursor = Some(date);
+                    cx.notify();
+                }
+            });
+        })
+    }
+
+    fn calendar_prev_month_handler(cx: &Context<Self>) -> SimpleHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |_, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.step_calendar_month(-1, cx));
+        })
+    }
+
+    fn calendar_next_month_handler(cx: &Context<Self>) -> SimpleHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |_, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.step_calendar_month(1, cx));
+        })
+    }
+
+    fn calendar_today_handler(cx: &Context<Self>) -> SimpleHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |_, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.calendar_go_today(cx));
+        })
+    }
+
+    fn calendar_key_handler(cx: &Context<Self>) -> KeyHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |event, _, cx| {
+            let _ = weak.update(cx, |this, cx| this.on_calendar_key(event, cx));
         })
     }
 
@@ -350,6 +558,63 @@ impl WaytimeView {
         )
     }
 
+    /// Navbar calendar button plus its popover. The button/popup share a
+    /// `relative` wrapper so the popover can anchor under the button
+    /// (right-aligned, extending left into the window) and so a mouse
+    /// down anywhere outside the wrapper dismisses it. The popover is
+    /// `deferred` to paint over the chart/list beneath it.
+    fn calendar_button(&self, cx: &Context<Self>, theme: &Theme) -> impl IntoElement {
+        let handler = Self::calendar_toggle_handler(cx);
+        let is_custom = self.selection.custom_range().is_some();
+        // Accent-tinted icon signals "open" or "a custom selection is active".
+        let icon_color = if self.calendar_open || is_custom {
+            theme.accent
+        } else {
+            theme.text
+        };
+        let button = Self::navbar_icon_button(
+            "calendar",
+            crate::CALENDAR_ICON_PATH,
+            "Pick a date or range",
+            theme,
+            icon_color,
+            move |event, window, cx| handler(0, event, window, cx),
+        );
+
+        let today = Local::now().date_naive();
+        let popover = if self.calendar_open {
+            Some(deferred(render_calendar(
+                theme,
+                self.visible_month,
+                today,
+                self.pending_start,
+                self.picker_cursor,
+                self.selection.custom_range(),
+                &self.calendar_focus,
+                Self::date_click_handler(cx),
+                Self::date_hover_handler(cx),
+                Self::calendar_prev_month_handler(cx),
+                Self::calendar_next_month_handler(cx),
+                Self::calendar_today_handler(cx),
+                Self::calendar_key_handler(cx),
+            )))
+        } else {
+            None
+        };
+
+        let dismiss = Self::calendar_mouse_down_out_handler(cx);
+        let mut wrapper = div()
+            .id("calendar-picker")
+            .relative()
+            .flex_none()
+            .child(button)
+            .on_mouse_down_out(move |event, window, cx| dismiss(event, window, cx));
+        if let Some(popover) = popover {
+            wrapper = wrapper.child(popover);
+        }
+        wrapper
+    }
+
     /// Open the waytime config file in the system's default editor. Path
     /// resolution/creation and the editor launch run on the background
     /// executor (see [`data::ensure_config_path`]). Failures have no UI
@@ -357,8 +622,8 @@ impl WaytimeView {
     fn open_config(&self, cx: &mut Context<Self>) {
         cx.background_executor()
             .spawn(async move {
-                let opened = data::ensure_config_path()
-                    .and_then(|path| open_in_default_editor(&path));
+                let opened =
+                    data::ensure_config_path().and_then(|path| open_in_default_editor(&path));
                 if let Err(message) = opened {
                     eprintln!("waytime-gui: {message}");
                 }
@@ -495,7 +760,7 @@ impl WaytimeView {
                     .child(div().flex_1())
                     .child(segmented(
                         LIST_MODE_OPTIONS,
-                        self.list_mode,
+                        Some(self.list_mode),
                         theme,
                         "list-mode",
                         Self::list_mode_handler(cx),
@@ -609,7 +874,12 @@ impl WaytimeView {
 }
 
 impl Render for WaytimeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // While the calendar is open it owns keyboard focus (Escape,
+        // arrows, Enter); focusing an already-focused handle is a no-op.
+        if self.calendar_open && !self.calendar_focus.is_focused(window) {
+            self.calendar_focus.focus(window);
+        }
         let theme = Theme::for_appearance(self.appearance);
 
         let mut root = div()
@@ -636,11 +906,15 @@ impl Render for WaytimeView {
                     .child(div().flex_1())
                     .child(segmented(
                         PERIOD_OPTIONS,
-                        self.period,
+                        match self.selection {
+                            Selection::Preset(period) => Some(period),
+                            Selection::Custom { .. } => None,
+                        },
                         &theme,
                         "period",
                         Self::period_handler(cx),
                     ))
+                    .child(self.calendar_button(cx, &theme))
                     .child(
                         div()
                             .flex()

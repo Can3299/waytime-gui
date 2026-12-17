@@ -1,6 +1,47 @@
 //! UI-facing data model: one immutable snapshot drives both the chart and the list.
 
+use chrono::NaiveDate;
 use waytime::cli::ReportPeriod;
+
+/// What the user is looking at: a named preset period (resolved through
+/// `waytime::cli::get_range_for_period`, identical to the CLI) or a custom
+/// inclusive date range picked in the calendar popover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    Preset(ReportPeriod),
+    Custom { start: NaiveDate, end: NaiveDate },
+}
+
+impl Selection {
+    /// Custom range from two picked dates, normalized so `start <= end`
+    /// (the second click may be earlier than the first).
+    pub fn custom(start: NaiveDate, end: NaiveDate) -> Self {
+        let (start, end) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        Self::Custom { start, end }
+    }
+
+    /// The custom range, if this selection is one.
+    pub fn custom_range(&self) -> Option<(NaiveDate, NaiveDate)> {
+        match self {
+            Self::Custom { start, end } => Some((*start, *end)),
+            Self::Preset(_) => None,
+        }
+    }
+
+    /// True when the selection includes `today`, i.e. its data is still
+    /// being recorded and it should keep refreshing on the 30 s poll.
+    /// Every preset except Yesterday includes today by construction.
+    pub fn includes_today(&self, today: NaiveDate) -> bool {
+        match self {
+            Self::Preset(period) => *period != ReportPeriod::Yesterday,
+            Self::Custom { start, end } => *start <= today && today <= *end,
+        }
+    }
+}
 
 /// One application's usage inside a bucket (or the whole period), enriched with
 /// config-derived category/limit information.
@@ -42,7 +83,7 @@ pub struct BucketData {
 /// [`crate::data`] and then treated as immutable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeriodData {
-    pub period: ReportPeriod,
+    pub selection: Selection,
     pub label: String,
     /// Full date(s) behind `label`, e.g. "2026 Dec 15" for Today/Yesterday
     /// or "2026 Dec 10 – 2026 Dec 16" for Week/Month.

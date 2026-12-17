@@ -10,7 +10,8 @@ this app only ever reads its database.
 ## Features
 
 - **Usage chart (top-center):** stacked timeline for the selected period —
-  hourly columns for Today/Yesterday, daily for Week/Month. The 10 most-used
+  hourly columns for Today/Yesterday and single picked days, daily for
+  Week/Month and picked ranges. The 10 most-used
   applications of the period appear in stable per-app colors; everything else
   is aggregated as "Other". The Today chart always shows all 24 hours, with
   hours that have not happened yet faded out.
@@ -21,6 +22,11 @@ this app only ever reads its database.
 - **Periods:** Today / Yesterday / Week / Month — the same ranges as the CLI
   (`waytime -w`, `-m`, …), kept in sync by rendering both panels from one
   data snapshot.
+- **Custom dates:** the calendar button right of Month opens a date
+  picker — double-click one day to view it (hourly, like Yesterday), or
+  click two dates to view the range between them (daily buckets, up to
+  366 days). Hover previews the range; Escape or clicking outside
+  dismisses. Ranges including today keep refreshing live.
 - **System theme:** follows the light/dark appearance reported by the
   desktop (xdg-desktop-portal on Linux) and re-themes live.
 - **Live updates:** refreshes every 30 s (the daemon's heartbeat cadence),
