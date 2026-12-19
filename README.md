@@ -1,5 +1,7 @@
 # waytime-gui
 
+![waytime-gui screenshot](assets/waytime-gui.png)
+
 GPUI desktop interface for [waytime](https://github.com/nXoji/waytime), the
 Wayland/KDE application-usage tracker.
 
