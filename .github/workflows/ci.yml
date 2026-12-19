@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Format, lint, test and package checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: waytime-gui
+
+      - name: Read pinned upstream waytime ref
+        working-directory: waytime-gui
+        run: echo "WAYTIME_REF=$(tr -d '[:space:]' < packaging/waytime.ref)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: nXoji/waytime
+          ref: ${{ env.WAYTIME_REF }}
+          path: waytime-cli
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            desktop-file-utils
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check versions and pinned upstream dependency
+        working-directory: waytime-gui
+        run: ./packaging/check-versions.sh
+
+      - name: Check formatting
+        working-directory: waytime-gui
+        run: cargo fmt --check
+
+      - name: Run clippy
+        working-directory: waytime-gui
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        working-directory: waytime-gui
+        run: cargo test --locked
+
+      - name: Validate desktop entry
+        working-directory: waytime-gui
+        run: desktop-file-validate assets/waytime-gui.desktop
+
+      - name: Check third-party notices are current
+        working-directory: waytime-gui
+        run: |
+          ./scripts/generate-third-party-notices.py
+          git diff --exit-code -- THIRD_PARTY_NOTICES.md

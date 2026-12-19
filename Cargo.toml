@@ -2,9 +2,15 @@
 name = "waytime-gui"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 description = "GPUI desktop interface for the waytime application-usage tracker"
 license = "Apache-2.0"
 readme = "README.md"
+publish = false
+repository = "https://github.com/Can3299/waytime-gui"
+authors = ["Can3299"]
+keywords = ["wayland", "kde", "plasma", "screen-time", "gpui"]
+categories = ["gui", "desktop"]
 
 [dependencies]
 gpui = "0.2.2"
@@ -12,7 +18,12 @@ gpui = "0.2.2"
 # later libc 0.2.x. Pin the oldest version also satisfying mio's floor
 # (>=0.2.183, via waytime-cli's tokio) until gpui updates its xattr dep.
 libc = "=0.2.183"
-waytime = { path = "../waytime-cli" }
+# Read-only SQLite access and path resolution are done by this crate's data
+# module; the pinned upstream waytime checkout supplies range/config/format
+# logic and the schema-compatible query semantics.
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+dirs = "7.0.0"
+waytime = { version = "0.4.0", path = "../waytime-cli" }
 chrono = "0.4.45"
 
 [profile.release]

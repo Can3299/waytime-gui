@@ -7,14 +7,13 @@
 
 use std::sync::Arc;
 
-use gpui::{App, ClickEvent, IntoElement, MouseMoveEvent, Window, div, prelude::*, px};
+use gpui::{App, ClickEvent, IntoElement, Window, div, prelude::*, px};
 
 use crate::app_color::{color_for, other_color};
 use crate::model::PeriodData;
 use crate::theme::Theme;
 
 pub type BucketClickHandler = Arc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static>;
-pub type BucketHoverHandler = Arc<dyn Fn(usize, &MouseMoveEvent, &mut Window, &mut App) + 'static>;
 
 const PLOT_HEIGHT: f32 = 190.0;
 
@@ -52,11 +51,8 @@ pub fn render_chart(
     data: &PeriodData,
     theme: &Theme,
     selected_bucket: usize,
-    hovered_bucket: Option<usize>,
     on_click: BucketClickHandler,
-    on_hover: BucketHoverHandler,
 ) -> impl IntoElement {
-    let _ = hovered_bucket; // hover feedback is via the CSS-style .hover() above
     let dark = theme.dark;
     let max_total = data
         .buckets
@@ -137,12 +133,8 @@ pub fn render_chart(
 
         if !is_future {
             let click_handler = Arc::clone(&on_click);
-            column = column
-                .on_click(move |event, window, cx| click_handler(index, event, window, cx))
-                .on_mouse_move({
-                    let hover_handler = Arc::clone(&on_hover);
-                    move |event, window, cx| hover_handler(index, event, window, cx)
-                });
+            column =
+                column.on_click(move |event, window, cx| click_handler(index, event, window, cx));
         }
 
         columns = columns.child(column);

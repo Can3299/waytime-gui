@@ -9,13 +9,23 @@ license=('Apache-2.0')
 provides=('waytime-gui')
 conflicts=('waytime-gui')
 depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
-optdepends=('xdg-utils: open config.toml in the default editor')
+optdepends=('vulkan-driver: Vulkan driver required for rendering (Mesa or vendor)'
+            'xdg-desktop-portal: follow the system light/dark theme'
+            'xdg-utils: open config.toml in the default editor')
 options=('!strip')
+# Pinned upstream waytime commit; keep in sync with packaging/waytime.ref.
+_waytime_ref=0a11798f0c7a4310609a8b6ea70bb48541305f95
 source=("$url/releases/download/v$pkgver/waytime-gui-v$pkgver-linux-x86_64.tar.gz"
         "waytime-gui.desktop::$url/raw/v$pkgver/assets/waytime-gui.desktop"
         "waytime-gui.svg::$url/raw/v$pkgver/assets/waytime-gui.svg"
-        "LICENSE::$url/raw/v$pkgver/LICENSE")
+        "LICENSE::$url/raw/v$pkgver/LICENSE"
+        "NOTICE::$url/raw/v$pkgver/NOTICE"
+        "THIRD_PARTY_NOTICES.md::$url/raw/v$pkgver/THIRD_PARTY_NOTICES.md")
+# Placeholders are replaced by `updpkgsums` in the release workflow; use the
+# finalized PKGBUILD published with the release for AUR submissions.
 sha256sums=('SKIP'
+            'SKIP'
+            'SKIP'
             'SKIP'
             'SKIP'
             'SKIP')
@@ -25,4 +35,6 @@ package() {
   install -Dm644 "$srcdir/waytime-gui.desktop" "$pkgdir/usr/share/applications/waytime-gui.desktop"
   install -Dm644 "$srcdir/waytime-gui.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/waytime-gui.svg"
   install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 "$srcdir/THIRD_PARTY_NOTICES.md" "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
 }

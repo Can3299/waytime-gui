@@ -1,0 +1,8 @@
+waytime-gui
+Copyright 2026 Can3299
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It links against the waytime crate (MIT License, Copyright (c) 2026 Illia) and
+other third-party Rust crates. See THIRD_PARTY_NOTICES.md for the full notices
+of bundled components.

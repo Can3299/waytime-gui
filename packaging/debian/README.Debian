@@ -1,4 +1,10 @@
 waytime is not available in the Debian archive. The waytime daemon and its
-database must be installed separately from https://github.com/nxoji/waytime.
-waytime-gui reads ~/.local/share/waytime/data.db and
-~/.config/waytime/config.toml; it does not start or configure the daemon.
+database must be installed separately from https://github.com/nXoji/waytime.
+waytime-gui opens ~/.local/share/waytime/data.db read-only and reads
+~/.config/waytime/config.toml if present; it does not create, migrate or modify
+either file, and it does not start or configure the daemon.
+
+A Vulkan driver is required for rendering; install mesa-vulkan-drivers or the
+driver appropriate for your GPU. xdg-desktop-portal supplies the system
+light/dark theme, and xdg-utils is used to open an existing config.toml in the
+default editor.

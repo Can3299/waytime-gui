@@ -68,7 +68,7 @@ pub fn calendar_cells(visible_first: NaiveDate) -> Vec<(NaiveDate, bool)> {
 /// True when `date` can still be the other endpoint of a range starting
 /// at `start` without exceeding [`MAX_RANGE_DAYS`] inclusive days.
 pub fn within_range_cap(start: NaiveDate, date: NaiveDate) -> bool {
-    (date - start).num_days().abs() < MAX_RANGE_DAYS
+    inclusive_days(start, date) <= MAX_RANGE_DAYS
 }
 
 fn inclusive_days(a: NaiveDate, b: NaiveDate) -> i64 {
@@ -186,9 +186,7 @@ pub fn render_calendar(
                     cell = cell.border_2().border_color(surface);
                 }
             } else if in_range {
-                cell = cell
-                    .bg(with_alpha(accent, 0.22))
-                    .text_color(theme.text);
+                cell = cell.bg(with_alpha(accent, 0.22)).text_color(theme.text);
                 if is_today {
                     cell = cell.border_1().border_color(accent);
                 }

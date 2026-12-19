@@ -8,17 +8,22 @@ url="https://github.com/Can3299/waytime-gui"
 license=('Apache-2.0')
 depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
 makedepends=('cargo' 'pkgconf')
-optdepends=('xdg-utils: open config.toml in the default editor')
-_waytime_ver=0.3.0
+optdepends=('vulkan-driver: Vulkan driver required for rendering (Mesa or vendor)'
+            'xdg-desktop-portal: follow the system light/dark theme'
+            'xdg-utils: open config.toml in the default editor')
+# Pinned upstream waytime commit; keep in sync with packaging/waytime.ref.
+_waytime_ref=0a11798f0c7a4310609a8b6ea70bb48541305f95
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-        "waytime-$_waytime_ver.tar.gz::https://github.com/nxoji/waytime/archive/refs/tags/v$_waytime_ver.tar.gz")
+        "waytime-$_waytime_ref.tar.gz::https://github.com/nXoji/waytime/archive/$_waytime_ref.tar.gz")
+# Placeholders are replaced by `updpkgsums` in the release workflow; use the
+# finalized PKGBUILD published with the release for AUR submissions.
 sha256sums=('SKIP'
             'SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"
   # Cargo.toml depends on waytime via the relative path ../waytime-cli.
-  ln -sfn "$srcdir/waytime-$_waytime_ver" ../waytime-cli
+  ln -sfn "$srcdir/waytime-$_waytime_ref" ../waytime-cli
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
@@ -40,4 +45,6 @@ package() {
   install -Dm644 "assets/waytime-gui.desktop" "$pkgdir/usr/share/applications/waytime-gui.desktop"
   install -Dm644 "assets/waytime-gui.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/waytime-gui.svg"
   install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 "THIRD_PARTY_NOTICES.md" "$pkgdir/usr/share/licenses/$pkgname/THIRD_PARTY_NOTICES.md"
 }

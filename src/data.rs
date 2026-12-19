@@ -1,31 +1,26 @@
-//! Data adapter: the only module that talks to `waytime-cli` storage/config.
+//! Data adapter: the only module that talks to `waytime` storage/config.
 //!
-//! Ranges come from `waytime::cli::get_range_for_period` (identical to the CLI),
-//! totals from `Database::get_summary_range`, buckets from
-//! `Database::get_bucketed_summary_range`. Category/limit enrichment reuses
-//! `Config`. This module is GPUI-free and unit-testable against a temp database.
+//! Ranges come from `waytime::cli::get_range_for_period` (identical to the CLI)
+//! and category/limit enrichment reuses `waytime::config::Config`. The SQLite
+//! connection is opened read-only and never creates, migrates, or writes the
+//! database; config loading never creates a file. This module is GPUI-free and
+//! unit-testable against a temp database.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate};
+use rusqlite::{Connection, OpenFlags, params};
 
 use waytime::cli::{ReportPeriod, date_to_day_bounds, get_range_for_period};
 use waytime::config::Config;
-use waytime::db::{AppSummary, Database};
+use waytime::db::{AppSummary, BucketSummary};
 
-use crate::model::{AppRow, BucketData, PeriodData, Selection};
+use crate::model::{AppRow, BucketData, Granularity, PeriodData, Selection};
 
 /// How many apps get their own chart color; the rest collapse into "Other".
 pub const TOP_APP_LIMIT: usize = 10;
-
-/// Chart bucket size. Hourly for single days (Today/Yesterday presets and
-/// a one-day custom pick), daily for everything else.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Granularity {
-    Hourly,
-    Daily,
-}
 
 fn granularity_for_period(period: ReportPeriod) -> Granularity {
     match period {
@@ -217,14 +212,103 @@ fn resolve_selection(selection: Selection, now_ts: i64) -> ResolvedRange {
     }
 }
 
-/// Load the snapshot for `selection` from an already-open database/config.
-/// Split from [`load`] so tests can inject a temporary database.
+/// Read-only SQLite facade over the daemon's database.
+///
+/// The upstream `waytime::db::Database` opening path creates directories,
+/// enables WAL, and runs migrations. A viewer must not do any of that, so this
+/// adapter opens an existing file with `SQLITE_OPEN_READ_ONLY` and executes the
+/// same clamping SQL as the CLI. It never creates or modifies the database.
+struct UsageDb {
+    conn: Connection,
+}
+
+impl UsageDb {
+    fn open_read_only(path: &Path) -> Result<Self, String> {
+        if !path.is_file() {
+            return Err(format!(
+                "No waytime database found at {}. Start the waytime daemon first \
+                 (systemctl --user enable --now waytime.service).",
+                path.display()
+            ));
+        }
+
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("Could not open waytime database at {}: {e}", path.display()))?;
+        conn.busy_timeout(Duration::from_millis(5000))
+            .map_err(|e| format!("Could not configure database timeout: {e}"))?;
+
+        let has_activity_table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table' AND name = 'activity_intervals'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Could not read waytime database at {}: {e}", path.display()))?;
+        if has_activity_table == 0 {
+            return Err(format!(
+                "{} is not an initialized waytime database. Start the waytime daemon first.",
+                path.display()
+            ));
+        }
+
+        Ok(Self { conn })
+    }
+
+    fn get_summary_range(&self, start_ts: i64, end_ts: i64) -> rusqlite::Result<Vec<AppSummary>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT app_id, SUM(MAX(0, MIN(ended_at, ?2) - MAX(started_at, ?1))) AS total_duration
+             FROM activity_intervals
+             WHERE ended_at >= ?1 AND started_at <= ?2
+             GROUP BY app_id
+             HAVING total_duration > 0
+             ORDER BY total_duration DESC",
+        )?;
+
+        let rows = stmt.query_map(params![start_ts, end_ts], |row| {
+            Ok(AppSummary {
+                app_id: row.get(0)?,
+                duration_sec: row.get(1)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    fn get_bucketed_summary_range(
+        &self,
+        buckets: &[(i64, i64)],
+    ) -> rusqlite::Result<Vec<BucketSummary>> {
+        let mut summaries = Vec::with_capacity(buckets.len());
+        for &(start_ts, end_ts) in buckets {
+            summaries.push(BucketSummary {
+                start_ts,
+                end_ts,
+                apps: self.get_summary_range(start_ts, end_ts)?,
+            });
+        }
+        Ok(summaries)
+    }
+}
+
+/// The database path used by the waytime daemon.
+pub fn default_db_path() -> Result<PathBuf, String> {
+    let data_dir = dirs::data_local_dir()
+        .ok_or_else(|| "Could not locate the local data directory".to_string())?;
+    Ok(data_dir.join("waytime").join("data.db"))
+}
+
+/// Load the snapshot for `selection` from a database file opened read-only.
+/// Split from [`load`] so tests can inject a temporary database path.
 pub fn load_from_db(
-    db: &Database,
+    db_path: &Path,
     config: &Config,
     config_warning: Option<String>,
     selection: Selection,
 ) -> Result<PeriodData, String> {
+    let db = UsageDb::open_read_only(db_path)?;
     let now_ts = Local::now().timestamp();
     let resolved = resolve_selection(selection, now_ts);
     let ResolvedRange {
@@ -275,6 +359,7 @@ pub fn load_from_db(
         date_label,
         start_ts,
         end_ts,
+        granularity,
         buckets,
         totals,
         total_duration_sec,
@@ -283,13 +368,13 @@ pub fn load_from_db(
     })
 }
 
-/// Load the snapshot for `selection` from the user's real database/config.
-///
-/// A malformed `config.toml` is non-fatal (categories/limits are decoration):
-/// the chart still renders with a warning attached to the snapshot.
-pub fn load(selection: Selection) -> Result<PeriodData, String> {
-    let db = Database::open().map_err(|e| format!("Could not open waytime database: {e}"))?;
-    let (config, warning) = match Config::load(None) {
+/// Read config without creating it. A missing file means defaults; a malformed
+/// existing file returns defaults plus a user-visible warning.
+fn read_config_at(path: &Path) -> (Config, Option<String>) {
+    if !path.exists() {
+        return (Config::default(), None);
+    }
+    match Config::load(Some(path)) {
         Ok(config) => (config, None),
         Err(e) => (
             Config::default(),
@@ -297,32 +382,43 @@ pub fn load(selection: Selection) -> Result<PeriodData, String> {
                 "Could not read config.toml ({e}); categories and limits are unavailable."
             )),
         ),
-    };
-    load_from_db(&db, &config, warning, selection)
+    }
 }
 
-/// Resolve the user's waytime config file for opening in an editor.
-///
-/// The path is owned by the sibling crate ([`Config::resolve_path`]). If the
-/// file does not exist yet, the sibling's [`Config::load`] creates it (plus
-/// its parent directory) with the default contents — the same thing the
-/// startup [`load`] already does — so the editor always has a file to open.
-/// An existing file is returned untouched, even if malformed, so it can be
-/// fixed in the editor.
-pub fn ensure_config_path() -> Result<PathBuf, String> {
+fn load_config_read_only() -> (Config, Option<String>) {
+    match Config::resolve_path(None) {
+        Ok(path) => read_config_at(&path),
+        Err(e) => (
+            Config::default(),
+            Some(format!(
+                "Could not determine the waytime config path ({e}); categories and limits are unavailable."
+            )),
+        ),
+    }
+}
+
+/// Load the snapshot for `selection` from the user's real database/config.
+/// Both are opened read-only; missing files are never created.
+pub fn load(selection: Selection) -> Result<PeriodData, String> {
+    let db_path = default_db_path()?;
+    let (config, warning) = load_config_read_only();
+    load_from_db(&db_path, &config, warning, selection)
+}
+
+/// Resolve an existing waytime config file for opening in an editor. Never
+/// creates the file or its parent directory.
+pub fn existing_config_path() -> Result<PathBuf, String> {
     let path = Config::resolve_path(None)
         .map_err(|e| format!("Could not determine the waytime config path: {e}"))?;
-    ensure_config_at(&path)
+    existing_config_at(&path)
 }
 
-fn ensure_config_at(path: &Path) -> Result<PathBuf, String> {
-    if !path.exists() {
-        Config::load(Some(path)).map_err(|e| {
-            format!(
-                "Could not create the waytime config file {}: {e}",
-                path.display()
-            )
-        })?;
+fn existing_config_at(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "No config file found at {}. Start waytime once to create it.",
+            path.display()
+        ));
     }
     Ok(path.to_path_buf())
 }
@@ -330,10 +426,11 @@ fn ensure_config_at(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{Datelike, TimeZone};
     use std::fs;
+    use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
-    use waytime::cli::local_midnight_timestamp;
+    use waytime::db::Database;
 
     fn local_ts(year: i32, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> i64 {
         Local
@@ -406,6 +503,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn hourly_edges_follow_dst_in_new_york() {
+        if std::env::var_os("WAYTIME_GUI_DST_CHILD").is_some() {
+            // Spring forward: 2026-03-08 has 23 hours.
+            let spring = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
+            let (start, _) = date_to_day_bounds(spring);
+            let (end, _) = date_to_day_bounds(spring.succ_opt().unwrap());
+            let edges = bucket_edges(Granularity::Hourly, start, end);
+            assert_tiles(&edges, start, end);
+            assert_eq!(edges.len(), 23, "spring-forward day must have 23 hours");
+
+            // Fall back: 2026-11-01 has 25 hours, with 01:00 appearing twice.
+            let fall = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+            let (start, _) = date_to_day_bounds(fall);
+            let (end, _) = date_to_day_bounds(fall.succ_opt().unwrap());
+            let edges = bucket_edges(Granularity::Hourly, start, end);
+            assert_tiles(&edges, start, end);
+            assert_eq!(edges.len(), 25, "fall-back day must have 25 hours");
+            assert_eq!(
+                edges
+                    .iter()
+                    .filter(|(start, _)| fmt_ts(*start, "%H:%M") == "01:00")
+                    .count(),
+                2,
+                "the repeated hour must appear twice"
+            );
+            return;
+        }
+
+        // Run the assertions in a child process with a fixed DST timezone so
+        // the test works regardless of the host timezone (including UTC CI).
+        let exe = std::env::current_exe().expect("locate test binary");
+        let status = Command::new(exe)
+            .arg("--exact")
+            .arg("data::tests::hourly_edges_follow_dst_in_new_york")
+            .arg("--nocapture")
+            .env("TZ", "America/New_York")
+            .env("WAYTIME_GUI_DST_CHILD", "1")
+            .status()
+            .expect("spawn DST test child");
+        assert!(status.success(), "New York DST test failed");
+    }
+
     fn temp_db() -> (Database, std::path::PathBuf) {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -420,9 +560,16 @@ mod tests {
     fn load_from_db_splits_interval_across_hour_buckets() {
         let (db, path) = temp_db();
         let config = Config::default();
-        let midnight = local_midnight_timestamp();
-        // Yesterday 14:00 boundary (local hour boundary even across DST shifts).
-        let boundary = midnight - 86400 + 14 * 3600;
+        // Yesterday 14:00 local time (computed via local date so DST days work).
+        let yesterday = Local::now().date_naive().pred_opt().expect("date overflow");
+        let boundary = local_ts(
+            yesterday.year(),
+            yesterday.month(),
+            yesterday.day(),
+            14,
+            0,
+            0,
+        );
         db.insert_interval(
             "firefox",
             "Mozilla Firefox",
@@ -434,7 +581,7 @@ mod tests {
             .unwrap();
 
         let data = load_from_db(
-            &db,
+            &path,
             &config,
             None,
             Selection::Preset(ReportPeriod::Yesterday),
@@ -482,13 +629,20 @@ mod tests {
             .insert("Development".to_string(), vec!["code".to_string()]);
         config.limits.insert("code".to_string(), "45m".to_string());
 
-        let midnight = local_midnight_timestamp();
-        let ten = midnight - 86400 + 10 * 3600;
+        let yesterday = Local::now().date_naive().pred_opt().expect("date overflow");
+        let ten = local_ts(
+            yesterday.year(),
+            yesterday.month(),
+            yesterday.day(),
+            10,
+            0,
+            0,
+        );
         db.insert_interval("code", "main.rs", ten, ten + 2700)
             .unwrap();
 
         let data = load_from_db(
-            &db,
+            &path,
             &config,
             None,
             Selection::Preset(ReportPeriod::Yesterday),
@@ -508,9 +662,9 @@ mod tests {
 
     #[test]
     fn load_from_db_handles_empty_database() {
-        let (db, path) = temp_db();
+        let (_db, path) = temp_db();
         let data = load_from_db(
-            &db,
+            &path,
             &Config::default(),
             None,
             Selection::Preset(ReportPeriod::Month),
@@ -535,11 +689,11 @@ mod tests {
 
     #[test]
     fn load_from_db_today_tiles_full_day_with_future_buckets() {
-        let (db, path) = temp_db();
+        let (_db, path) = temp_db();
         let config = Config::default();
 
         let before = Local::now().timestamp();
-        let data = load_from_db(&db, &config, None, Selection::Preset(ReportPeriod::Today))
+        let data = load_from_db(&path, &config, None, Selection::Preset(ReportPeriod::Today))
             .expect("load should succeed");
         let after = Local::now().timestamp();
 
@@ -599,7 +753,7 @@ mod tests {
 
         let selection = Selection::custom(day, day);
         let data =
-            load_from_db(&db, &Config::default(), None, selection).expect("load should succeed");
+            load_from_db(&path, &Config::default(), None, selection).expect("load should succeed");
 
         assert_eq!(data.label, "2026-01-15");
         assert_eq!(data.date_label, "2026 Jan 15");
@@ -635,7 +789,7 @@ mod tests {
         // Picked end-first on purpose: the range must normalize.
         let selection = Selection::custom(end_day, start_day);
         let data =
-            load_from_db(&db, &Config::default(), None, selection).expect("load should succeed");
+            load_from_db(&path, &Config::default(), None, selection).expect("load should succeed");
 
         assert_eq!(data.label, "2026-01-15 to 2026-01-17");
         assert_eq!(data.date_label, "2026 Jan 15 – 2026 Jan 17");
@@ -659,13 +813,13 @@ mod tests {
 
     #[test]
     fn load_from_db_custom_range_ending_today_clamps_to_now() {
-        let (db, path) = temp_db();
+        let (_db, path) = temp_db();
         let today = Local::now().date_naive();
         let yesterday = today.pred_opt().expect("date overflow");
 
         let before = Local::now().timestamp();
         let data = load_from_db(
-            &db,
+            &path,
             &Config::default(),
             None,
             Selection::custom(yesterday, today),
@@ -684,29 +838,138 @@ mod tests {
     }
 
     #[test]
-    fn ensure_config_at_creates_default_and_preserves_existing() {
+    fn missing_db_is_reported_and_not_created() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("waytime_gui_missing_db_{nonce}"));
+        let path = dir.join("data.db");
+
+        let error = load_from_db(
+            &path,
+            &Config::default(),
+            None,
+            Selection::Preset(ReportPeriod::Today),
+        )
+        .expect_err("missing database must be an error");
+        assert!(error.contains("No waytime database found"), "{error}");
+        assert!(!dir.exists(), "loading must not create the data directory");
+        assert!(!path.exists(), "loading must not create a database");
+    }
+
+    #[test]
+    fn read_only_queries_match_upstream_database() {
+        let (db, path) = temp_db();
+        let base = local_ts(2026, 1, 15, 10, 0, 0);
+        db.insert_interval("firefox", "Mozilla Firefox", base, base + 1800)
+            .unwrap();
+        db.insert_interval("code", "main.rs", base + 900, base + 3600)
+            .unwrap();
+        db.insert_interval("firefox", "Mozilla Firefox", base + 7200, base + 9000)
+            .unwrap();
+
+        let range = (base - 600, base + 4000);
+        let buckets = [
+            (base - 600, base + 3600),
+            (base + 3600, base + 7200),
+            (base + 7200, base + 9600),
+        ];
+        let upstream_totals = db.get_summary_range(range.0, range.1).unwrap();
+        let upstream_buckets = db.get_bucketed_summary_range(&buckets).unwrap();
+
+        let read_only = UsageDb::open_read_only(&path).expect("open read-only");
+        assert_eq!(
+            read_only.get_summary_range(range.0, range.1).unwrap(),
+            upstream_totals
+        );
+        assert_eq!(
+            read_only.get_bucketed_summary_range(&buckets).unwrap(),
+            upstream_buckets
+        );
+
+        drop(read_only);
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn read_only_load_does_not_modify_database_files() {
+        let (db, path) = temp_db();
+        let yesterday = Local::now().date_naive().pred_opt().expect("date overflow");
+        let ten = local_ts(
+            yesterday.year(),
+            yesterday.month(),
+            yesterday.day(),
+            10,
+            0,
+            0,
+        );
+        db.insert_interval("code", "main.rs", ten, ten + 600)
+            .unwrap();
+        drop(db);
+
+        let before = fs::read(&path).expect("read db bytes");
+        let wal = path.with_extension("db-wal");
+        let shm = path.with_extension("db-shm");
+        assert!(!wal.exists());
+        assert!(!shm.exists());
+
+        let data = load_from_db(
+            &path,
+            &Config::default(),
+            None,
+            Selection::Preset(ReportPeriod::Yesterday),
+        )
+        .expect("read-only load should succeed");
+        assert_eq!(data.total_duration_sec, 600);
+
+        assert_eq!(fs::read(&path).expect("reread db bytes"), before);
+        // SQLite may create WAL/SHM sidecars for a WAL-mode database even on a
+        // read-only connection; it must never alter the database itself.
+        let _ = fs::remove_file(&wal);
+        let _ = fs::remove_file(&shm);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn config_reads_are_read_only_and_missing_config_stays_absent() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("waytime_gui_config_test_{nonce}"));
         let path = dir.join("sub").join("config.toml");
-        assert!(!path.exists());
 
-        // Missing file (and parent dir) gets the sibling's default contents.
-        assert_eq!(ensure_config_at(&path).expect("create default"), path);
-        assert_eq!(
-            fs::read_to_string(&path).expect("read created config"),
-            waytime::config::DEFAULT_CONFIG_TOML
-        );
+        // Missing config uses defaults and creates nothing on disk.
+        let (config, warning) = read_config_at(&path);
+        assert_eq!(config, Config::default());
+        assert!(warning.is_none());
+        assert!(!dir.exists());
 
-        // An existing (even malformed) file is left untouched for the editor.
-        fs::write(&path, "this is = not valid toml").expect("overwrite config");
-        assert_eq!(ensure_config_at(&path).expect("keep existing"), path);
-        assert_eq!(
-            fs::read_to_string(&path).expect("reread config"),
-            "this is = not valid toml"
-        );
+        // The editor helper refuses missing files without creating them.
+        assert!(existing_config_at(&path).is_err());
+        assert!(!dir.exists());
+
+        // Existing config is parsed and never rewritten.
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "[limits]\ncode = \"45m\"\n").unwrap();
+        let (config, warning) = read_config_at(&path);
+        assert!(warning.is_none());
+        assert_eq!(config.get_limit_seconds("code"), Some(45 * 60));
+        assert_eq!(existing_config_at(&path).unwrap(), path);
+
+        // Malformed existing config falls back to defaults with a warning and
+        // is preserved untouched for manual editing.
+        let malformed = "this is = not valid toml";
+        fs::write(&path, malformed).unwrap();
+        let (config, warning) = read_config_at(&path);
+        assert_eq!(config, Config::default());
+        assert!(warning.is_some());
+        assert_eq!(existing_config_at(&path).unwrap(), path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), malformed);
 
         let _ = fs::remove_dir_all(&dir);
     }

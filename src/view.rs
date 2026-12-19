@@ -18,7 +18,7 @@ use gpui::{
 use waytime::cli::ReportPeriod;
 
 use crate::app_list;
-use crate::chart::{BucketClickHandler, BucketHoverHandler, render_chart};
+use crate::chart::{BucketClickHandler, render_chart};
 use crate::data;
 use crate::date_picker::{
     DateClickHandler, DateHoverHandler, DismissHandler, KeyHandler, PickerAction, SimpleHandler,
@@ -100,9 +100,10 @@ pub struct WaytimeView {
     selected_bucket: usize,
     bucket_pinned: bool,
     list_mode: ListMode,
-    hovered_bucket: Option<usize>,
     appearance: WindowAppearance,
-    warning_dismissed: bool,
+    loaded_on: Option<NaiveDate>,
+    dismissed_warning: Option<String>,
+    action_error: Option<String>,
     request_id: u64,
     scroll_handle: UniformListScrollHandle,
     // Calendar popover state. `pending_start` is the first click of a
@@ -131,9 +132,10 @@ impl WaytimeView {
             selected_bucket: 0,
             bucket_pinned: false,
             list_mode: ListMode::Bucket,
-            hovered_bucket: None,
             appearance,
-            warning_dismissed: false,
+            loaded_on: None,
+            dismissed_warning: None,
+            action_error: None,
             request_id: 0,
             scroll_handle: UniformListScrollHandle::new(),
             calendar_open: false,
@@ -153,7 +155,8 @@ impl WaytimeView {
     }
 
     /// Refresh every 30 s (the daemon's heartbeat cadence) for live periods.
-    /// The loop ends when the view entity is gone.
+    /// The loop ends when the view entity is gone. Selections that have become
+    /// static still refresh once when their meaning changes at midnight.
     fn start_poll(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -162,9 +165,10 @@ impl WaytimeView {
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
-                        // Only selections that include today can change
-                        // under us; static past selections never re-poll.
-                        if this.selection.includes_today(Local::now().date_naive()) {
+                        if this
+                            .selection
+                            .needs_refresh(Local::now().date_naive(), this.loaded_on)
+                        {
                             this.begin_load(cx);
                         }
                     })
@@ -202,7 +206,7 @@ impl WaytimeView {
                             this.selected_bucket.min(data.last_elapsed_bucket_index());
                         this.data = Some(data);
                         this.load_state = LoadState::Ready;
-                        this.warning_dismissed = false;
+                        this.loaded_on = Some(Local::now().date_naive());
                     }
                     Err(message) => {
                         this.load_state = LoadState::Error(message);
@@ -221,7 +225,6 @@ impl WaytimeView {
             self.selection = selection;
             self.bucket_pinned = false;
             self.list_mode = ListMode::Bucket;
-            self.hovered_bucket = None;
             self.begin_load(cx);
         }
         cx.notify();
@@ -282,7 +285,6 @@ impl WaytimeView {
             self.selection = selection;
             self.bucket_pinned = false;
             self.list_mode = ListMode::Bucket;
-            self.hovered_bucket = None;
             self.begin_load(cx);
         }
         cx.notify();
@@ -385,18 +387,6 @@ impl WaytimeView {
         })
     }
 
-    fn bucket_hover_handler(cx: &Context<Self>) -> BucketHoverHandler {
-        let weak = cx.weak_entity();
-        Arc::new(move |index, _, _, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                if this.hovered_bucket != Some(index) {
-                    this.hovered_bucket = Some(index);
-                    cx.notify();
-                }
-            });
-        })
-    }
-
     fn calendar_toggle_handler(cx: &Context<Self>) -> BucketClickHandler {
         let weak = cx.weak_entity();
         Arc::new(move |_, _, _, cx| {
@@ -456,11 +446,21 @@ impl WaytimeView {
         })
     }
 
-    fn dismiss_warning_handler(cx: &Context<Self>) -> BucketClickHandler {
+    fn dismiss_warning_handler(cx: &Context<Self>, warning: String) -> BucketClickHandler {
         let weak = cx.weak_entity();
         Arc::new(move |_, _, _, cx| {
             let _ = weak.update(cx, |this, cx| {
-                this.warning_dismissed = true;
+                this.dismissed_warning = Some(warning.clone());
+                cx.notify();
+            });
+        })
+    }
+
+    fn dismiss_action_error_handler(cx: &Context<Self>) -> BucketClickHandler {
+        let weak = cx.weak_entity();
+        Arc::new(move |_, _, _, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.action_error = None;
                 cx.notify();
             });
         })
@@ -652,24 +652,35 @@ impl WaytimeView {
         .with_priority(0)
     }
 
-    /// Open the waytime config file in the system's default editor. Path
-    /// resolution/creation and the editor launch run on the background
-    /// executor (see [`data::ensure_config_path`]). Failures have no UI
-    /// surface, so they go to stderr.
-    fn open_config(&self, cx: &mut Context<Self>) {
-        cx.background_executor()
-            .spawn(async move {
-                let opened =
-                    data::ensure_config_path().and_then(|path| open_in_default_editor(&path));
-                if let Err(message) = opened {
-                    eprintln!("waytime-gui: {message}");
-                }
-            })
-            .detach();
+    /// Open the existing waytime config file in the system's default editor.
+    /// Missing-file resolution and the editor launch run on the background
+    /// executor (see [`data::existing_config_path`]); failures are shown in the
+    /// UI instead of being lost on stderr.
+    fn open_config(&mut self, cx: &mut Context<Self>) {
+        self.action_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    data::existing_config_path().and_then(|path| open_in_default_editor(&path))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.action_error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
-    fn warning_strip(&self, cx: &Context<Self>, theme: &Theme, warning: &str) -> impl IntoElement {
-        let handler = Self::dismiss_warning_handler(cx);
+    fn notice_strip(
+        &self,
+        theme: &Theme,
+        message: &str,
+        id: &'static str,
+        action_label: &'static str,
+        handler: BucketClickHandler,
+    ) -> impl IntoElement {
         div()
             .flex()
             .items_center()
@@ -685,11 +696,11 @@ impl WaytimeView {
                     .flex_1()
                     .text_sm()
                     .text_color(theme.danger)
-                    .child(warning.to_string()),
+                    .child(message.to_string()),
             )
             .child(
                 div()
-                    .id("dismiss-warning")
+                    .id(id)
                     .flex_none()
                     .px_2()
                     .py(px(2.))
@@ -699,8 +710,48 @@ impl WaytimeView {
                     .text_color(theme.danger)
                     .hover(move |this| this.bg(crate::theme::with_alpha(theme.danger, 0.18)))
                     .on_click(move |event, window, cx| handler(0, event, window, cx))
-                    .child("Dismiss"),
+                    .child(action_label),
             )
+    }
+
+    fn warning_strip(&self, cx: &Context<Self>, theme: &Theme, warning: &str) -> impl IntoElement {
+        self.notice_strip(
+            theme,
+            warning,
+            "dismiss-warning",
+            "Dismiss",
+            Self::dismiss_warning_handler(cx, warning.to_string()),
+        )
+    }
+
+    fn load_error_strip(
+        &self,
+        cx: &Context<Self>,
+        theme: &Theme,
+        message: &str,
+    ) -> impl IntoElement {
+        self.notice_strip(
+            theme,
+            message,
+            "retry-load",
+            "Retry",
+            Self::refresh_handler(cx),
+        )
+    }
+
+    fn action_error_strip(
+        &self,
+        cx: &Context<Self>,
+        theme: &Theme,
+        message: &str,
+    ) -> impl IntoElement {
+        self.notice_strip(
+            theme,
+            message,
+            "dismiss-action-error",
+            "Dismiss",
+            Self::dismiss_action_error_handler(cx),
+        )
     }
 
     fn chart_card(&self, cx: &Context<Self>, theme: &Theme, data: &PeriodData) -> impl IntoElement {
@@ -739,29 +790,28 @@ impl WaytimeView {
                 data,
                 theme,
                 selected,
-                self.hovered_bucket,
                 Self::bucket_click_handler(cx),
-                Self::bucket_hover_handler(cx),
             ))
     }
 
     fn list_card(&self, cx: &Context<Self>, theme: &Theme, data: &PeriodData) -> impl IntoElement {
-        let (header, rows, total) =
-            if self.list_mode == ListMode::WholePeriod || data.buckets.is_empty() {
-                (
-                    data.label.clone(),
-                    data.totals.clone(),
-                    data.total_duration_sec,
-                )
-            } else {
-                let selected = self.selected_bucket.min(data.last_elapsed_bucket_index());
-                let bucket = data.bucket(selected).expect("bucket index clamped");
-                (
-                    bucket.range_label.clone(),
-                    bucket.apps.clone(),
-                    bucket.total_duration_sec,
-                )
-            };
+        let whole_period = self.list_mode == ListMode::WholePeriod || data.buckets.is_empty();
+        let show_limits = data.shows_daily_limits(whole_period);
+        let (header, rows, total) = if whole_period {
+            (
+                data.label.clone(),
+                data.totals.clone(),
+                data.total_duration_sec,
+            )
+        } else {
+            let selected = self.selected_bucket.min(data.last_elapsed_bucket_index());
+            let bucket = data.bucket(selected).expect("bucket index clamped");
+            (
+                bucket.range_label.clone(),
+                bucket.apps.clone(),
+                bucket.total_duration_sec,
+            )
+        };
 
         let mut card = div()
             .flex()
@@ -848,6 +898,7 @@ impl WaytimeView {
             card = card.child(app_list::render_list(
                 rows,
                 total,
+                show_limits,
                 theme,
                 self.scroll_handle.clone(),
             ));
@@ -966,12 +1017,19 @@ impl Render for WaytimeView {
             root = root.child(self.calendar_dismiss_layer(cx));
         }
 
+        if let Some(error) = self.action_error.clone() {
+            root = root.child(self.action_error_strip(cx, &theme, &error));
+        }
+
         match &self.data {
             Some(data) => {
-                if !self.warning_dismissed
-                    && let Some(warning) = &data.config_warning
+                if let Some(warning) = &data.config_warning
+                    && self.dismissed_warning.as_deref() != Some(warning.as_str())
                 {
                     root = root.child(self.warning_strip(cx, &theme, warning));
+                }
+                if let LoadState::Error(message) = &self.load_state {
+                    root = root.child(self.load_error_strip(cx, &theme, message));
                 }
                 root = root
                     .child(self.chart_card(cx, &theme, data))

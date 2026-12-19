@@ -1,1 +1,12 @@
 /target
+/waytime-gui-v*-linux-x86_64/
+/waytime-gui-v*-linux-x86_64.tar.gz
+/dist/
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.pkg.tar.zst
+packaging/arch/.SRCINFO
+packaging/arch-bin/src/
+packaging/arch-bin/pkg/
+packaging/arch-bin/*.pkg.tar.zst
+packaging/arch-bin/.SRCINFO

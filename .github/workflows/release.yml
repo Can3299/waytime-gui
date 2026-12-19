@@ -5,38 +5,71 @@ on:
     types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
-  WAYTIME_VERSION: "0.3.0"
+  CARGO_TERM_COLOR: always
 
 jobs:
-  release-tarball:
-    name: Build prebuilt binary archive
+  verify:
+    name: Verify release metadata and pinned waytime ref
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.release.tag_name }}
           path: waytime-gui
 
-      - uses: actions/checkout@v4
+      - name: Read pinned upstream waytime ref
+        working-directory: waytime-gui
+        run: echo "WAYTIME_REF=$(tr -d '[:space:]' < packaging/waytime.ref)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: nxoji/waytime
-          ref: v${{ env.WAYTIME_VERSION }}
+          repository: nXoji/waytime
+          ref: ${{ env.WAYTIME_REF }}
+          path: waytime-cli
+
+      - name: Verify tag, versions and upstream waytime checkout
+        working-directory: waytime-gui
+        run: ./packaging/check-versions.sh "${{ github.event.release.tag_name }}"
+
+  release-tarball:
+    name: Build prebuilt binary archive
+    needs: verify
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          path: waytime-gui
+
+      - name: Read pinned upstream waytime ref
+        working-directory: waytime-gui
+        run: echo "WAYTIME_REF=$(tr -d '[:space:]' < packaging/waytime.ref)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: nXoji/waytime
+          ref: ${{ env.WAYTIME_REF }}
           path: waytime-cli
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig1-dev libfreetype-dev \
-            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          sudo apt-get install -y pkg-config desktop-file-utils libfontconfig1-dev \
+            libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Build release binary
         working-directory: waytime-gui
-        run: cargo build --release --locked
+        run: |
+          desktop-file-validate assets/waytime-gui.desktop
+          cargo build --release --locked
 
       - name: Create release archive
         run: |
@@ -45,7 +78,8 @@ jobs:
           cd waytime-gui
           mkdir -p "$ARCHIVE_DIR"
           cp target/release/waytime-gui "$ARCHIVE_DIR/"
-          cp assets/waytime-gui.desktop assets/waytime-gui.svg LICENSE README.md "$ARCHIVE_DIR/"
+          cp assets/waytime-gui.desktop assets/waytime-gui.svg LICENSE NOTICE \
+            THIRD_PARTY_NOTICES.md README.md "$ARCHIVE_DIR/"
           tar -czf "$GITHUB_WORKSPACE/${ARCHIVE_DIR}.tar.gz" "$ARCHIVE_DIR"
 
       - name: Upload binary archive to release
@@ -56,19 +90,30 @@ jobs:
           TAG="${{ github.event.release.tag_name }}"
           gh release upload "$TAG" "waytime-gui-${TAG}-linux-x86_64.tar.gz" --clobber
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-tarball
+          path: waytime-gui-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
   debian:
     name: Build Debian package
-    runs-on: ubuntu-latest
+    needs: verify
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.release.tag_name }}
           path: waytime-gui
 
-      - uses: actions/checkout@v4
+      - name: Read pinned upstream waytime ref
+        working-directory: waytime-gui
+        run: echo "WAYTIME_REF=$(tr -d '[:space:]' < packaging/waytime.ref)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: nxoji/waytime
-          ref: v${{ env.WAYTIME_VERSION }}
+          repository: nXoji/waytime
+          ref: ${{ env.WAYTIME_REF }}
           path: waytime-cli
 
       - name: Install build dependencies
@@ -76,14 +121,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential debhelper dpkg-dev fakeroot pkg-config \
             libfontconfig1-dev libfreetype-dev libxcb1-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev
+            libxkbcommon-x11-dev libwayland-dev desktop-file-utils
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Build Debian package
-        run: OUT_DIR="$GITHUB_WORKSPACE/dist" ./waytime-gui/packaging/build-deb.sh -d
+        run: |
+          mkdir -p dist
+          OUT_DIR="$GITHUB_WORKSPACE/dist" ./waytime-gui/packaging/build-deb.sh -d
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: debian-package
           path: dist/*.deb
@@ -91,76 +138,99 @@ jobs:
 
   arch-source:
     name: Build Arch source package
+    needs: verify
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
       - name: Install dependencies
         run: |
-          pacman -Syu --noconfirm --needed git curl cargo pkgconf fontconfig freetype2 \
-            libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland
+          pacman -Syu --noconfirm --needed git curl cargo pacman-contrib pkgconf \
+            fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11 \
+            vulkan-icd-loader wayland
           useradd -m builder
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.release.tag_name }}
 
-      - name: Build Arch package
+      - name: Build Arch package with verified checksums
         run: |
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch' && makepkg -f --noconfirm"
-          mkdir -p dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch' && \
+            updpkgsums && \
+            makepkg --printsrcinfo > .SRCINFO && \
+            makepkg -f --noconfirm"
           cp packaging/arch/waytime-gui-*.pkg.tar.zst dist/
+          cp packaging/arch/PKGBUILD dist/PKGBUILD-waytime-gui
+          cp packaging/arch/.SRCINFO dist/SRCINFO-waytime-gui
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: arch-package
-          path: dist/*.pkg.tar.zst
+          path: dist/*
           if-no-files-found: error
 
   arch-bin:
     name: Build Arch binary package
-    needs: release-tarball
+    needs: [verify, release-tarball]
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
       - name: Install dependencies
         run: |
-          pacman -Syu --noconfirm --needed git curl pkgconf fontconfig freetype2 \
-            libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader wayland
+          pacman -Syu --noconfirm --needed git curl pacman-contrib pkgconf \
+            fontconfig freetype2 libxcb libxkbcommon libxkbcommon-x11 \
+            vulkan-icd-loader wayland
           useradd -m builder
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.release.tag_name }}
 
-      - name: Build Arch binary package
+      - name: Build Arch binary package with verified checksums
         run: |
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch-bin' && makepkg -f --noconfirm"
-          mkdir -p dist
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch-bin' && \
+            updpkgsums && \
+            makepkg --printsrcinfo > .SRCINFO && \
+            makepkg -f --noconfirm"
           cp packaging/arch-bin/waytime-gui-bin-*.pkg.tar.zst dist/
+          cp packaging/arch-bin/PKGBUILD dist/PKGBUILD-waytime-gui-bin
+          cp packaging/arch-bin/.SRCINFO dist/SRCINFO-waytime-gui-bin
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: arch-bin-package
-          path: dist/*.pkg.tar.zst
+          path: dist/*
           if-no-files-found: error
 
   publish:
-    name: Upload packages to release
+    name: Upload packages and checksums to release
     needs: [release-tarball, debian, arch-source, arch-bin]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-tarball
+          path: release-assets
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: "*-package"
           path: dist
           merge-multiple: true
 
-      - name: Upload packages to release
+      - name: Upload packages, finalized PKGBUILDs and checksums to release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           TAG="${{ github.event.release.tag_name }}"
+          cp release-assets/*.tar.gz dist/
+          (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' \
+            | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
           gh release upload "$TAG" dist/* --clobber

@@ -23,8 +23,11 @@ Depends: ${shlibs:Depends},
          libvulkan1,
          libfontconfig1,
          libfreetype6
-Recommends: xdg-utils
+Recommends: xdg-utils,
+            xdg-desktop-portal,
+            mesa-vulkan-drivers
 Description: GPUI desktop interface for the waytime application-usage tracker
  Waytime GUI is a read-only desktop interface for the waytime
  application-usage tracker. It displays usage charts and application lists
- from the SQLite database maintained by the waytime daemon.
+ from the SQLite database maintained by the waytime daemon without creating
+ or modifying the database or configuration.

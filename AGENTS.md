@@ -1,9 +1,12 @@
 # waytime-gui — agent notes
 
 Read-only GPUI viewer for the `waytime` usage tracker. Tracking, SQLite
-storage, and config live in the sibling `../waytime-cli/` crate (separate git
-repo, path dependency in `Cargo.toml`); this crate must be able to build
-against that checkout.
+storage, and config live in the upstream `waytime` crate checked out as the
+sibling `../waytime-cli/` (separate git repo, versioned path dependency in
+`Cargo.toml`); this crate must be able to build against the exact commit
+pinned in `packaging/waytime.ref`. Never use a fork for release builds:
+`scripts/fetch-waytime.sh`, CI and release jobs all fetch from
+`https://github.com/nXoji/waytime`.
 
 ## Commands
 
@@ -11,8 +14,14 @@ against that checkout.
   or `cargo test load_from_db`.
 - `cargo clippy --all-targets`
 - `cargo fmt` (verify with `cargo fmt --check`)
-- `cargo build --release && ./target/release/waytime-gui` — launching needs a
-  Wayland/X11 graphical session; do not expect the binary to run headless.
+- `cargo build --release --locked && ./target/release/waytime-gui` — launching
+  needs a Wayland/X11 graphical session; do not expect the binary to run
+  headless.
+- `./packaging/check-versions.sh [v<version>]` — checks version metadata and
+  that `../waytime-cli` is at the pinned upstream commit.
+- `desktop-file-validate assets/waytime-gui.desktop`
+- `./scripts/generate-third-party-notices.py` — regenerate
+  `THIRD_PARTY_NOTICES.md` after dependency changes.
 
 ## Architecture boundaries
 
@@ -20,22 +29,26 @@ against that checkout.
   state and spawns loads.
 - `src/data.rs` is the **only** module that talks to `waytime` storage/config,
   and is GPUI-free. Keep new data logic there so it stays testable via
-  `load_from_db(db, config, warning, period)` against a temp DB — `data::load`
-  opens the user's real database.
+  `load_from_db(path, config, warning, period)` against a temp DB —
+  `data::load` resolves the user's real database path.
 - Views render one immutable `PeriodData` snapshot (`src/model.rs`) so chart
   and list never diverge. All DB/file IO runs on GPUI's background executor
   (`data::load`); `render` must not query SQLite. `request_id` in `view.rs`
   drops stale loads — preserve that pattern for async loads.
 - Reuse the sibling instead of duplicating: `ReportPeriod` /
-  `get_range_for_period`, `Database::{get_summary_range,
-  get_bucketed_summary_range}`, `Config::{get_category, get_limit_seconds}`,
-  and `format_duration` / `format_compact_duration` from `waytime::cli`.
-  DB/config paths are owned by the sibling (see README).
+  `get_range_for_period`, `Config::{get_category, get_limit_seconds}`,
+  `format_duration` / `format_compact_duration` from `waytime::cli`, and the
+  summary SQL semantics. The one intentional exception is SQLite access:
+  `waytime::db::Database::open()` creates directories, enables WAL and runs
+  migrations, so `data.rs` owns its `UsageDb` read-only facade with the same
+  clamping queries. Keep that SQL identical to upstream.
 
 ## Invariants and gotchas
 
 - Read-only: never write/migrate the database or config from this crate.
-  A malformed `config.toml` is non-fatal — `data::load` falls back to
+  Open an existing DB with `SQLITE_OPEN_READ_ONLY`; never call
+  `Database::open`/`open_at` outside tests. Missing DB/config must stay
+  missing. A malformed `config.toml` is non-fatal — `data::load` falls back to
   `Config::default()` and attaches a warning to the snapshot.
 - Do not bump/remove the `libc = "=0.2.183"` pin in `Cargo.toml` casually:
   gpui 0.2.2's transitive `xattr 0.2.3` needs `libc::ENOATTR`, removed in
@@ -48,7 +61,11 @@ against that checkout.
   (FNV-1a, `src/app_color.rs`), never rank — don't key color by position.
 - Period definitions must stay identical to the CLI: always go through
   `waytime::cli::get_range_for_period`, don't redefine ranges locally.
-- Polling refreshes live periods every 30 s except Yesterday (`view.rs`).
+- Polling refreshes live periods every 30 s; Yesterday refreshes once after
+  midnight and previously-live custom ranges get one final post-midnight
+  refresh (`Selection::needs_refresh`). Daily limits are shown only for daily
+  scopes (`PeriodData::shows_daily_limits`), not hourly buckets or multi-day
+  totals.
 - No codegen, migrations, or build script. `assets/*.desktop` / `*.svg` are
   installed manually (see README); the `.desktop` file expects `waytime-gui`
   on `PATH`.
@@ -59,5 +76,6 @@ against that checkout.
 ## Testing
 
 - Tests must never touch the real database at
-  `~/.local/share/waytime/data.db`: use `Database::open_at(temp_path)` plus
-  `load_from_db`, as in `src/data.rs` tests.
+  `~/.local/share/waytime/data.db`: use `Database::open_at(temp_path)` only
+  to seed a temp DB, then `load_from_db(&path, ...)`, as in `src/data.rs`
+  tests.

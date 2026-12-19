@@ -23,7 +23,10 @@ const ROW_HEIGHT: f32 = 42.0;
 // `uniform_list` scrolls internally (it draws no scrollbar decoration).
 const LIST_MAX_HEIGHT: f32 = 336.0;
 
-fn limit_text(row: &AppRow) -> String {
+fn limit_text(row: &AppRow, show_limits: bool) -> String {
+    if !show_limits {
+        return "—".to_string();
+    }
     match row.limit_sec {
         Some(limit) if limit > 0 => {
             let pct = row.duration_sec as f64 / limit as f64 * 100.0;
@@ -37,9 +40,14 @@ fn limit_text(row: &AppRow) -> String {
     }
 }
 
-fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl IntoElement {
+fn row_element(
+    row: &AppRow,
+    theme: &Theme,
+    total_duration_sec: i64,
+    show_limits: bool,
+) -> impl IntoElement {
     let dark = theme.dark;
-    let limit_color = if row.limit_exceeded() {
+    let limit_color = if show_limits && row.limit_exceeded() {
         theme.danger
     } else {
         theme.text_muted
@@ -107,7 +115,7 @@ fn row_element(row: &AppRow, theme: &Theme, total_duration_sec: i64) -> impl Int
                 .pl_3()
                 .text_sm()
                 .text_color(limit_color)
-                .child(limit_text(row)),
+                .child(limit_text(row, show_limits)),
         )
 }
 
@@ -164,6 +172,7 @@ pub fn headings(theme: &Theme) -> impl IntoElement {
 pub fn render_list(
     rows: Vec<AppRow>,
     total_duration_sec: i64,
+    show_limits: bool,
     theme: &Theme,
     scroll_handle: UniformListScrollHandle,
 ) -> AnyElement {
@@ -173,7 +182,7 @@ pub fn render_list(
     uniform_list("app-list", item_count, move |range, _window, _cx| {
         range
             .filter_map(|index| rows.get(index))
-            .map(|row| row_element(row, &theme, total_duration_sec).into_any_element())
+            .map(|row| row_element(row, &theme, total_duration_sec, show_limits).into_any_element())
             .collect()
     })
     .track_scroll(scroll_handle)

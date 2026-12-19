@@ -6492,7 +6492,7 @@ dependencies = [
 
 [[package]]
 name = "waytime"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -6515,8 +6515,10 @@ name = "waytime-gui"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "dirs 7.0.0",
  "gpui",
  "libc",
+ "rusqlite",
  "waytime",
 ]
 
