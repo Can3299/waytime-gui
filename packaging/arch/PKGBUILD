@@ -14,7 +14,7 @@ optdepends=('vulkan-driver: Vulkan driver required for rendering (Mesa or vendor
 # Pinned waytime commit; keep in sync with packaging/waytime.ref.
 _waytime_ref=67964be249188f9e84d711a82d3477e76604b423
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-        "waytime-$_waytime_ref.tar.gz::https://github.com/Can3299/waytime-cli/archive/$_waytime_ref.tar.gz")
+        "waytime-cli-$_waytime_ref.tar.gz::https://github.com/Can3299/waytime-cli/archive/$_waytime_ref.tar.gz")
 # Placeholders are replaced by `updpkgsums` in the release workflow; use the
 # finalized PKGBUILD published with the release for AUR submissions.
 sha256sums=('SKIP'
@@ -23,7 +23,8 @@ sha256sums=('SKIP'
 prepare() {
   cd "$pkgname-$pkgver"
   # Cargo.toml depends on waytime via the relative path ../waytime-cli.
-  ln -sfn "$srcdir/waytime-$_waytime_ref" ../waytime-cli
+  # GitHub archives extract to <repository>-<commit>/.
+  ln -sfn "$srcdir/waytime-cli-$_waytime_ref" ../waytime-cli
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
