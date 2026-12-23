@@ -15,7 +15,7 @@ WAYTIME_REF="$(tr -d '[:space:]' < "$SCRIPT_DIR/waytime.ref")"
 if git -C "$WAYTIME_CLI_DIR" rev-parse --git-dir >/dev/null 2>&1; then
   WAYTIME_HEAD="$(git -C "$WAYTIME_CLI_DIR" rev-parse HEAD)"
   if [[ "$WAYTIME_HEAD" != "$WAYTIME_REF" ]]; then
-    echo "error: waytime-cli is at $WAYTIME_HEAD, expected pinned upstream commit $WAYTIME_REF" >&2
+    echo "error: waytime-cli is at $WAYTIME_HEAD, expected pinned waytime commit $WAYTIME_REF" >&2
     echo "hint: run scripts/fetch-waytime.sh" >&2
     exit 1
   fi

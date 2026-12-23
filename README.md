@@ -2,15 +2,16 @@
 
 ![waytime-gui screenshot](assets/waytime-gui.png)
 
-GPUI desktop interface for [waytime](https://github.com/nXoji/waytime), the
-Wayland/KDE application-usage tracker.
+GPUI desktop interface for [waytime](https://github.com/Can3299/waytime-cli), a
+fork of the Wayland/KDE application-usage tracker. The fork carries the library
+and bucketed-summary API this viewer uses.
 
 It is a **read-only viewer**: the daemon owns tracking, storage and
 configuration. `waytime-gui` opens `~/.local/share/waytime/data.db` with
 SQLite's read-only flag, never creates or migrates the database, and never
 creates or modifies `config.toml`. Range handling, database query semantics,
-duration formatting and config parsing are reused from the upstream `waytime`
-crate, pinned in [`packaging/waytime.ref`](packaging/waytime.ref).
+duration formatting and config parsing are reused from the pinned `waytime`
+fork crate in [`packaging/waytime.ref`](packaging/waytime.ref).
 
 ## Features
 
@@ -64,7 +65,7 @@ resolves.
 
 The GitHub release provides a `.deb` built on Ubuntu 22.04 (glibc 2.35); see
 [`packaging/README.md`](packaging/README.md) for building it from source
-against the pinned upstream `waytime` commit.
+against the pinned `waytime` commit.
 
 ### Arch Linux
 
@@ -80,9 +81,9 @@ Requirements:
 - Rust 1.85 or newer (edition 2024).
 - On Linux: fontconfig, freetype, Vulkan loader and a working Vulkan driver,
   Wayland/X11 client libraries, xkbcommon, pkg-config.
-- The upstream `waytime` checkout at the commit in `packaging/waytime.ref`.
+- The pinned `waytime` fork checkout at the commit in `packaging/waytime.ref`.
 
-Fetch the pinned upstream crate beside this repository, then build:
+Fetch the pinned `waytime` fork beside this repository, then build:
 
 ```bash
 ./scripts/fetch-waytime.sh
@@ -91,7 +92,7 @@ cargo build --release --locked
 ```
 
 For the daemon itself and how to create its database, follow the
-[waytime README](https://github.com/nXoji/waytime). `waytime-gui` reads
+[waytime README](https://github.com/Can3299/waytime-cli). `waytime-gui` reads
 `~/.local/share/waytime/data.db` and `~/.config/waytime/config.toml` if
 present. If the database is missing, it shows an error with instructions to
 start the daemon instead of creating an empty database.

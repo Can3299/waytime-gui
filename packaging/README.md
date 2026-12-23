@@ -1,14 +1,14 @@
 # Packaging
 
 Packaging recipes for **waytime-gui**. The application embeds its SVG icons
-and uses the upstream `waytime` crate from a sibling checkout (`../waytime-cli`),
-so source builds need both repositories available. The exact upstream commit
-is pinned in `packaging/waytime.ref`; CI and release jobs fetch that commit
-from <https://github.com/nXoji/waytime>.
+and uses the `waytime` crate from the `Can3299/waytime-cli` fork checked out as
+a sibling checkout (`../waytime-cli`), so source builds need both repositories
+available. The exact commit is pinned in `packaging/waytime.ref`; CI and release
+jobs fetch that commit from <https://github.com/Can3299/waytime-cli>.
 
 `waytime` itself is not available in the Arch Linux or Debian repositories;
 install the daemon and create its database separately from
-<https://github.com/nXoji/waytime>. `waytime-gui` opens
+<https://github.com/Can3299/waytime-cli>. `waytime-gui` opens
 `~/.local/share/waytime/data.db` read-only and reads
 `~/.config/waytime/config.toml` only if it already exists.
 
@@ -30,8 +30,8 @@ updpkgsums
 makepkg -si
 ```
 
-The PKGBUILD downloads the `waytime-gui` tag and the pinned upstream
-`waytime` commit (`_waytime_ref`, kept in sync with `packaging/waytime.ref`).
+The PKGBUILD downloads the `waytime-gui` tag and the pinned `waytime`
+commit (`_waytime_ref`, kept in sync with `packaging/waytime.ref`).
 Its `prepare()` step exposes that checkout as `../waytime-cli` so the Cargo
 path dependency resolves.
 
@@ -70,7 +70,7 @@ sudo apt install debhelper dpkg-dev cargo rustc pkg-config \
   libxkbcommon-dev libxkbcommon-x11-dev
 ```
 
-Fetch the pinned upstream `waytime` checkout next to this repository with
+Fetch the pinned `waytime` fork checkout next to this repository with
 `scripts/fetch-waytime.sh` (or set `WAYTIME_CLI_DIR` to a checkout at the
 commit in `packaging/waytime.ref`), then run from the repository root:
 
@@ -80,7 +80,7 @@ sudo apt install ./waytime-gui_0.1.0-1_amd64.deb
 ```
 
 The helper stages the GUI sources with `packaging/debian` as `debian/`, links
-the sibling upstream `waytime` checkout beside them, verifies that the
+the sibling `waytime` checkout beside them, verifies that the
 checkout is at the pinned commit, and runs
 `dpkg-buildpackage -b -us -uc`. The resulting `.deb` is copied to the current
 directory (override with `OUT_DIR=...`). Extra arguments are passed through
@@ -101,15 +101,15 @@ dependencies and a Debian toolchain that supports Rust edition 2024.
 ## GitHub Releases workflow
 
 `.github/workflows/ci.yml` runs on pushes and pull requests: version and
-pinned-upstream checks, `cargo fmt --check`, Clippy with warnings denied,
+pinned-waytime checks, `cargo fmt --check`, Clippy with warnings denied,
 locked tests, desktop-entry validation, and a third-party-notices freshness
 check.
 
 `.github/workflows/release.yml` runs whenever a release is published. The
 release tag must use the `v<version>` form (for example `v0.1.0`) and match the
 version in `Cargo.toml` and all packaging recipes; `packaging/check-versions.sh`
-enforces this before anything is built. Every job checks out the upstream
-`waytime` repository at `packaging/waytime.ref` (never a fork). It builds and
+enforces this before anything is built. Every job checks out the
+`Can3299/waytime-cli` fork at `packaging/waytime.ref`. It builds and
 attaches:
 
 - `waytime-gui-v<version>-linux-x86_64.tar.gz` (prebuilt binary archive)
@@ -135,8 +135,8 @@ or use a newer glibc.
 ## Version bump checklist
 
 1. Update `version` in `Cargo.toml`.
-2. Update `packaging/waytime.ref` if the upstream `waytime` pin changes, and
-   update the `waytime` version in `Cargo.toml` (then run `cargo update -p
+2. Update `packaging/waytime.ref` if the pinned `waytime` fork commit changes,
+   and update the `waytime` version in `Cargo.toml` (then run `cargo update -p
    waytime`).
 3. Update `pkgver` and `_waytime_ref` in both PKGBUILDs.
 4. Update `packaging/debian/changelog`.

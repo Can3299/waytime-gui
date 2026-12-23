@@ -577,7 +577,7 @@ This file was generated from `Cargo.lock` for `x86_64-unknown-linux-gnu` by
 | wayland-protocols-wlr 0.3.12 | MIT | <https://github.com/smithay/wayland-rs> |
 | wayland-scanner 0.31.11 | MIT | <https://github.com/smithay/wayland-rs> |
 | wayland-sys 0.31.11 | MIT | <https://github.com/smithay/wayland-rs> |
-| waytime 0.4.0 | MIT | <https://github.com/nxoji/waytime> |
+| waytime 0.4.1 | MIT | <https://github.com/Can3299/waytime-cli> |
 | weezl 0.1.12 | MIT OR Apache-2.0 | <https://github.com/image-rs/weezl> |
 | which 6.0.3 | MIT | <https://github.com/harryfei/which-rs.git> |
 | winnow 1.0.5 | MIT | <https://github.com/winnow-rs/winnow> |
@@ -17333,7 +17333,7 @@ THE SOFTWARE.
 
 ### Notice 315
 
-Applies to: waytime 0.4.0 (LICENSE)
+Applies to: waytime 0.4.1 (LICENSE)
 
 ```text
 MIT License

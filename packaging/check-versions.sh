@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify that release metadata and the pinned upstream waytime checkout agree.
+# Verify that release metadata and the pinned waytime checkout agree.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,7 +43,7 @@ if [[ -f ../waytime-cli/Cargo.toml ]]; then
   if git -C ../waytime-cli rev-parse --git-dir >/dev/null 2>&1; then
     sibling_head="$(git -C ../waytime-cli rev-parse HEAD)"
     [[ "$sibling_head" == "$waytime_ref" ]] ||
-      fail "../waytime-cli is at $sibling_head, expected pinned upstream ref $waytime_ref"
+      fail "../waytime-cli is at $sibling_head, expected pinned waytime ref $waytime_ref"
   fi
 fi
 

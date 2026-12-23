@@ -1,11 +1,11 @@
-waytime-gui depends on the upstream waytime crate at ../waytime-cli through a
-Cargo path dependency. The exact upstream commit is pinned in
-packaging/waytime.ref (0a11798f0c7a4310609a8b6ea70bb48541305f95, from
-https://github.com/nXoji/waytime).
+waytime-gui depends on the waytime crate from
+https://github.com/Can3299/waytime-cli checked out at ../waytime-cli through a
+Cargo path dependency. The exact commit is pinned in packaging/waytime.ref
+(67964be249188f9e84d711a82d3477e76604b423).
 
 For local Debian builds, run packaging/build-deb.sh from the repository. It
 stages waytime-gui and the sibling waytime-cli checkout next to each other,
-verifies that the checkout is at the pinned upstream commit, and invokes
+verifies that the checkout is at the pinned waytime commit, and invokes
 dpkg-buildpackage. To prepare the sibling checkout, run:
 
     scripts/fetch-waytime.sh

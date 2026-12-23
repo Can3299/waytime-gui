@@ -20,13 +20,13 @@ jobs:
         with:
           path: waytime-gui
 
-      - name: Read pinned upstream waytime ref
+      - name: Read pinned waytime ref
         working-directory: waytime-gui
         run: echo "WAYTIME_REF=$(tr -d '[:space:]' < packaging/waytime.ref)" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: nXoji/waytime
+          repository: Can3299/waytime-cli
           ref: ${{ env.WAYTIME_REF }}
           path: waytime-cli
 
@@ -41,7 +41,7 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Check versions and pinned upstream dependency
+      - name: Check versions and pinned waytime dependency
         working-directory: waytime-gui
         run: ./packaging/check-versions.sh
 

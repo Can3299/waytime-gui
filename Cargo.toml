@@ -19,11 +19,11 @@ gpui = "0.2.2"
 # (>=0.2.183, via waytime-cli's tokio) until gpui updates its xattr dep.
 libc = "=0.2.183"
 # Read-only SQLite access and path resolution are done by this crate's data
-# module; the pinned upstream waytime checkout supplies range/config/format
-# logic and the schema-compatible query semantics.
+# module; the pinned waytime checkout supplies range/config/format logic and
+# the schema-compatible query semantics.
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 dirs = "7.0.0"
-waytime = { version = "0.4.0", path = "../waytime-cli" }
+waytime = { version = "0.4.1", path = "../waytime-cli" }
 chrono = "0.4.45"
 
 [profile.release]

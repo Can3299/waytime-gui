@@ -1,12 +1,12 @@
 # waytime-gui — agent notes
 
 Read-only GPUI viewer for the `waytime` usage tracker. Tracking, SQLite
-storage, and config live in the upstream `waytime` crate checked out as the
-sibling `../waytime-cli/` (separate git repo, versioned path dependency in
+storage, and config live in the `waytime` fork checked out as the sibling
+`../waytime-cli/` (separate git repo, versioned path dependency in
 `Cargo.toml`); this crate must be able to build against the exact commit
-pinned in `packaging/waytime.ref`. Never use a fork for release builds:
-`scripts/fetch-waytime.sh`, CI and release jobs all fetch from
-`https://github.com/nXoji/waytime`.
+pinned in `packaging/waytime.ref`. `scripts/fetch-waytime.sh`, CI and release
+jobs all fetch that commit from `https://github.com/Can3299/waytime-cli`; the
+fork carries the library and bucketed-summary API used by the GUI.
 
 ## Commands
 
@@ -18,7 +18,7 @@ pinned in `packaging/waytime.ref`. Never use a fork for release builds:
   needs a Wayland/X11 graphical session; do not expect the binary to run
   headless.
 - `./packaging/check-versions.sh [v<version>]` — checks version metadata and
-  that `../waytime-cli` is at the pinned upstream commit.
+  that `../waytime-cli` is at the pinned waytime commit.
 - `desktop-file-validate assets/waytime-gui.desktop`
 - `./scripts/generate-third-party-notices.py` — regenerate
   `THIRD_PARTY_NOTICES.md` after dependency changes.
@@ -41,7 +41,7 @@ pinned in `packaging/waytime.ref`. Never use a fork for release builds:
   summary SQL semantics. The one intentional exception is SQLite access:
   `waytime::db::Database::open()` creates directories, enables WAL and runs
   migrations, so `data.rs` owns its `UsageDb` read-only facade with the same
-  clamping queries. Keep that SQL identical to upstream.
+  clamping queries. Keep that SQL identical to the waytime crate.
 
 ## Invariants and gotchas
 
